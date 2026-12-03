@@ -101,6 +101,53 @@ class HealthConnect(private val context: Context) {
 
     private fun permissionOf(type: KClass<out Record>) = HealthPermission.getReadPermission(type)
 
+    /** Jeton de suivi des changements (ajouts, modifications, suppressions) pour les types autorisés. */
+    suspend fun changesToken(): String? {
+        val c = client ?: return null
+        val granted = grantedPermissions()
+        val readable = types.map { it.first }.filter { permissionOf(it) in granted }.toSet()
+        if (readable.isEmpty()) return null
+        return runCatching { c.getChangesToken(androidx.health.connect.client.request.ChangesTokenRequest(readable)) }
+            .onFailure { Log.w(TAG, "jeton de changements", it) }.getOrNull()
+    }
+
+    /**
+     * Ce qui a changé dans Health Connect depuis le jeton : le plus ancien jour touché (une appli comme
+     * Withings peut y recopier tout un historique d'un coup), et le jeton suivant.
+     * [Changes.full] : jeton expiré (30 jours) ou suppression → tout relire.
+     */
+    data class Changes(val earliest: LocalDate?, val full: Boolean, val next: String?)
+
+    suspend fun changesSince(token: String, zone: ZoneId): Changes {
+        val c = client ?: return Changes(null, true, null)
+        var t = token
+        var earliest: Instant? = null
+        var full = false
+        try {
+            while (true) {
+                val r = c.getChanges(t)
+                if (r.changesTokenExpired) return Changes(null, true, null)
+                for (ch in r.changes) when (ch) {
+                    is androidx.health.connect.client.changes.UpsertionChange -> {
+                        val rec = ch.record
+                        // Mesure ponctuelle (time) ou sur une durée (startTime)
+                        val at = listOf("getTime", "getStartTime").firstNotNullOfOrNull { name ->
+                            runCatching { rec.javaClass.getMethod(name).invoke(rec) as? Instant }.getOrNull()
+                        }
+                        if (at != null && (earliest == null || at < earliest)) earliest = at
+                    }
+                    is androidx.health.connect.client.changes.DeletionChange -> full = true
+                }
+                t = r.nextChangesToken
+                if (!r.hasMore) break
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "changements", e)
+            return Changes(null, true, null)
+        }
+        return Changes(earliest?.atZone(zone)?.toLocalDate(), full, t)
+    }
+
     /** Autorisations demandées par Moni-vie (celles que ce Health Connect connaît). */
     suspend fun wantedPermissions(): Set<String> {
         val c = client ?: return emptySet()

@@ -37,9 +37,24 @@ class Repo(
 
     fun syncInBackground() { scope.launch { syncNow() } }
 
-    suspend fun syncNow() = withContext(Dispatchers.IO) {
-        if (mutex.isLocked) return@withContext
+    /** Recalcule IMC et énergie (après un changement de profil), hors du fil d'affichage. */
+    fun recomputeInBackground() { scope.launch(Dispatchers.IO) { computeDerived(); changed() } }
+
+    @Volatile private var again = false
+
+    /** Synchronise ; si une synchro tourne déjà, elle sera refaite juste après (rien n'est perdu). */
+    suspend fun syncNow(): Unit = withContext(Dispatchers.IO) {
+        if (mutex.isLocked) { again = true; return@withContext }
         mutex.withLock {
+            do {
+                again = false
+                syncOnce()
+            } while (again)
+        }
+    }
+
+    private suspend fun syncOnce() {
+        run {
             _sync.value = _sync.value.copy(running = true)
             val errors = mutableListOf<String>()
             val today = LocalDate.now(zone)
@@ -48,7 +63,14 @@ class Repo(
                 try {
                     // 1.0.1 : calories totales et cumuls lus autrement → relecture complète une fois
                     if (prefs.hcDataVersion < HC_DATA_VERSION) { prefs.hcSyncedUntil = null; prefs.hcDataVersion = HC_DATA_VERSION }
-                    val from = prefs.hcSyncedUntil?.minusDays(3) ?: today.minusYears(HC_HISTORY_YEARS)
+                    // Changements depuis la dernière fois : une appli qui ajoute un historique ancien
+                    // (Withings, MyFitnessPal…) fait relire à partir de la date la plus ancienne touchée.
+                    val token = prefs.hcChangesToken
+                    val ch = if (token != null && prefs.hcSyncedUntil != null) hc.changesSince(token, zone) else null
+                    if (ch == null || ch.full) prefs.hcSyncedUntil = null
+                    val newToken = hc.changesToken()
+                    var from = prefs.hcSyncedUntil?.minusDays(3) ?: today.minusYears(HC_HISTORY_YEARS)
+                    ch?.earliest?.let { if (it < from) from = maxOf(it, today.minusYears(HC_HISTORY_YEARS)) }
                     val r = hc.read(from, today, zone)
                     db.deleteRange(Sources.HEALTH_CONNECT, from, today, null, zone)
                     db.putSamples(r.samples)
@@ -56,6 +78,7 @@ class Repo(
                     r.heightCm?.let { if (!prefs.heightManual && prefs.heightCm <= 0) prefs.heightCm = it }
                     errors += r.errors
                     prefs.hcSyncedUntil = today
+                    prefs.hcChangesToken = newToken
                 } catch (t: Throwable) {
                     Log.w(TAG, "Health Connect", t)
                     errors += "Health Connect : ${t.message ?: t.javaClass.simpleName}"
@@ -64,7 +87,9 @@ class Repo(
             }
             // Withings
             if (withings.configured && prefs.withingsConnected) {
-                errors += withings.sync()
+                val w = withings.sync()
+                errors += w
+                prefs.withingsLastReport = withingsReport(w)
                 changed()
             }
             computeDerived()
@@ -74,14 +99,111 @@ class Repo(
         }
     }
 
+    /** Résumé lisible de ce que Withings a fourni (API) : sert à voir d'un coup d'œil si tout arrive. */
+    fun withingsReport(errors: List<String>): String {
+        val d = db.daysByMetric(Sources.WITHINGS)
+        fun n(m: Metric) = d[m] ?: 0
+        val parts = listOfNotNull(
+            "${n(Metric.WEIGHT)} jours de pesée".takeIf { n(Metric.WEIGHT) > 0 },
+            "${n(Metric.SYSTOLIC)} jours de tension".takeIf { n(Metric.SYSTOLIC) > 0 },
+            "${n(Metric.SLEEP_TOTAL)} nuits".takeIf { n(Metric.SLEEP_TOTAL) > 0 },
+            "${n(Metric.STEPS)} jours d'activité".takeIf { n(Metric.STEPS) > 0 },
+        )
+        val got = if (parts.isEmpty()) "Aucune donnée reçue de Withings pour l'instant." else "Reçu de Withings : " + parts.joinToString(", ") + "."
+        return if (errors.isEmpty()) got else got + "\n" + errors.joinToString("\n")
+    }
+
     /** IMC à partir du poids retenu chaque jour et de la taille du profil. */
     fun computeDerived() {
         db.deleteSource(Sources.COMPUTED)
         val h = prefs.heightCm
-        if (h < 100 || h > 250) return
         val first = db.firstDay() ?: return
-        val weights = series(Metric.WEIGHT, first, LocalDate.now(zone).plusDays(1))
-        db.putDaily(weights.map { (day, w) -> Db.Daily(Metric.BMI, day, Sources.COMPUTED, w / ((h / 100) * (h / 100))) })
+        val today = LocalDate.now(zone)
+        val weights = series(Metric.WEIGHT, first, today)
+        if (h in 100.0..250.0) {
+            db.putDaily(weights.map { (day, w) -> Db.Daily(Metric.BMI, day, Sources.COMPUTED, w / ((h / 100) * (h / 100))) })
+        }
+        computeEnergy(first, today, weights)
+    }
+
+    /** Poids du jour, sinon le dernier connu avant (jusqu'à 1 an). */
+    private fun weightOn(weights: Map<LocalDate, Double>, day: LocalDate): Double? =
+        weights.entries.lastOrNull { !it.key.isAfter(day) && !it.key.isBefore(day.minusYears(1)) }?.value
+
+    /**
+     * Métabolisme de base, calories actives (d'après les pas) et calories totales estimés, source « calcul » :
+     * ils ne servent que les jours où aucun appareil ne les mesure (priorité la plus basse).
+     */
+    private fun computeEnergy(first: LocalDate, today: LocalDate, weights: Map<LocalDate, Double>) {
+        if (weights.isEmpty()) return
+        val sorted = weights.toSortedMap()
+        val out = mutableListOf<Db.Daily>()
+        val birth = prefs.birthDate
+        val h = prefs.heightCm
+        val profileOk = birth != null && h in 100.0..250.0
+        val realBmr = series(Metric.BMR, first, today)
+        val steps = series(Metric.STEPS, first, today)
+        val realActive = series(Metric.ACTIVE_KCAL, first, today)
+        val start = maxOf(first, sorted.firstKey())
+        var d = start
+        while (!d.isAfter(today)) {
+            val w = weightOn(sorted, d)
+            if (w != null) {
+                val bmr = realBmr[d] ?: if (profileOk) Energy.mifflin(w, h, Energy.age(birth!!, d), prefs.sex) else null
+                if (bmr != null && realBmr[d] == null) out += Db.Daily(Metric.BMR, d, Sources.COMPUTED, bmr)
+                val active = realActive[d] ?: steps[d]?.let { Energy.fromSteps(it, w) }
+                if (active != null && realActive[d] == null) out += Db.Daily(Metric.ACTIVE_KCAL, d, Sources.COMPUTED, active)
+                // Total : les jours où l'on sait quelque chose de l'activité, et toujours aujourd'hui
+                if (bmr != null && (active != null || d == today)) {
+                    out += Db.Daily(Metric.TOTAL_KCAL, d, Sources.COMPUTED, bmr * dayFraction(d) + (active ?: 0.0))
+                }
+            }
+            d = d.plusDays(1)
+        }
+        db.putDaily(out)
+    }
+
+    /** Part de la journée écoulée (1 pour les jours passés) : la dépense de repos s'accumule heure par heure. */
+    private fun dayFraction(d: LocalDate): Double {
+        val now = java.time.ZonedDateTime.now(zone)
+        if (d != now.toLocalDate()) return 1.0
+        return (now.toLocalTime().toSecondOfDay() / 86400.0).coerceIn(0.0, 1.0)
+    }
+
+    /** Bilan du jour : mangé, dépensé, besoin, avec la façon dont chaque valeur est obtenue. */
+    fun energy(day: LocalDate): Energy.Day {
+        val notes = mutableListOf<String>()
+        fun src(m: Metric) = db.daily(m, day, day)[day]?.let { resolvedSource(it) }
+        val eaten = value(Metric.ENERGY_IN, day)
+        notes += if (eaten != null) "Consommées : vos repas (${sourceName(src(Metric.ENERGY_IN))})."
+            else "Consommées : aucun repas enregistré ce jour-là (MyFitnessPal ou autre appli reliée à Health Connect)."
+        val bmr = value(Metric.BMR, day)
+        val profileMissing = prefs.birthDate == null || prefs.heightCm !in 100.0..250.0
+        if (bmr != null) notes += if (src(Metric.BMR) == Sources.COMPUTED)
+            "Métabolisme de base : ${Fmt.num(bmr, 0)} kcal/jour, calculé avec votre poids, taille, âge et sexe (formule de Mifflin-St Jeor)."
+            else "Métabolisme de base : ${Fmt.num(bmr, 0)} kcal/jour, mesuré (${sourceName(src(Metric.BMR))})."
+        val active = value(Metric.ACTIVE_KCAL, day)
+        if (active != null) notes += if (src(Metric.ACTIVE_KCAL) == Sources.COMPUTED)
+            "Activité : ${Fmt.num(active, 0)} kcal, estimées d'après vos pas (environ 0,5 kcal par kg et par 1 000 pas)."
+            else "Activité : ${Fmt.num(active, 0)} kcal, mesurées (${sourceName(src(Metric.ACTIVE_KCAL))})."
+        val burned = value(Metric.TOTAL_KCAL, day)
+        if (burned != null && src(Metric.TOTAL_KCAL) == Sources.COMPUTED) notes += if (day == LocalDate.now(zone))
+            "Dépensées : le métabolisme de base compté jusqu'à maintenant, plus l'activité. Le total monte au fil de la journée."
+            else "Dépensées : métabolisme de base de la journée plus l'activité."
+        else if (burned != null) notes += "Dépensées : total mesuré (${sourceName(src(Metric.TOTAL_KCAL))})."
+        val need = bmr?.let {
+            val past = series(Metric.ACTIVE_KCAL, day.minusDays(30), day.minusDays(1)).values
+            val usual = if (past.size >= 4) past.average() else active ?: 0.0
+            notes += "Besoin : métabolisme de base + 10 % pour la digestion + votre activité habituelle (${Fmt.num(usual, 0)} kcal, moyenne 30 jours). C'est ce qu'il faut manger pour garder le même poids."
+            it * Energy.THERMIC + usual
+        }
+        return Energy.Day(eaten, burned, need, bmr, active, notes, profileMissing && bmr == null)
+    }
+
+    private fun sourceName(s: String?): String = when {
+        s == null -> "?"
+        s.startsWith(Sources.HEALTH_CONNECT + ":") -> "Health Connect"
+        else -> Sources.label(s)
     }
 
     // ------------------------------------------------------------------ Lecture

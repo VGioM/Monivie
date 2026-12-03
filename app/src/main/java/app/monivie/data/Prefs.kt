@@ -50,6 +50,15 @@ class Prefs(context: Context, name: String = "monivie") {
         get() = sp.getInt("hc_data_version", 1)
         set(v) = sp.edit { putInt("hc_data_version", v) }
 
+    var hcChangesToken: String?
+        get() = sp.getString("hc_changes", null)
+        set(v) = sp.edit { putString("hc_changes", v) }
+
+    /** Bilan de la dernière synchro Withings (affiché dans Réglages › Withings). */
+    var withingsLastReport: String?
+        get() = sp.getString("withings_report", null)
+        set(v) = sp.edit { putString("withings_report", v) }
+
     var hcSyncedUntil: LocalDate?
         get() = sp.getString("hc_synced", null)?.let { LocalDate.parse(it) }
         set(v) = sp.edit { putString("hc_synced", v?.toString()) }

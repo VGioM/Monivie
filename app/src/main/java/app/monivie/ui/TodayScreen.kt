@@ -3,6 +3,7 @@ package app.monivie.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -81,6 +82,7 @@ data class TodayModel(
     val stages: List<Double?>,
     val cards: Map<Category, List<Tile>>,
     val anyData: Boolean,
+    val energy: app.monivie.data.Energy.Day,
 )
 
 fun MonivieApp.todayModel(day: LocalDate): TodayModel {
@@ -95,6 +97,7 @@ fun MonivieApp.todayModel(day: LocalDate): TodayModel {
         stages = listOf(Metric.SLEEP_DEEP, Metric.SLEEP_REM, Metric.SLEEP_LIGHT, Metric.SLEEP_AWAKE).map { repo.value(it, day) },
         cards = cards,
         anyData = have.isNotEmpty(),
+        energy = repo.energy(day),
     )
 }
 
@@ -129,6 +132,7 @@ fun TodayScreen(padding: PaddingValues) {
     val model by load(day) { todayModel(day) }
     val scope = rememberCoroutineScope()
     var explain by remember { mutableStateOf<Pair<String, Scores.Score>?>(null) }
+    var energyInfo by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = sync.running, onRefresh = { scope.launch { app.repo.syncNow() } }, modifier = Modifier.fillMaxSize()) {
@@ -188,6 +192,10 @@ fun TodayScreen(padding: PaddingValues) {
                             m.cards[Category.SLEEP]?.let { tiles -> Tiles(tiles, day) }
                         }
                     }
+                    val e = m.energy
+                    if (e.eaten != null || e.burned != null || e.need != null || e.profileMissing) item(key = "energy") {
+                        EnergyCard(e, today = day == today, onInfo = { energyInfo = true }, onProfile = { nav.push(Route.Sub(Page.PROFILE)) })
+                    }
                     for (cat in listOf(Category.HEART, Category.BODY, Category.ACTIVITY, Category.VITALS, Category.NUTRITION)) {
                         val tiles = m.cards[cat] ?: continue
                         item(key = cat.name) {
@@ -205,6 +213,20 @@ fun TodayScreen(padding: PaddingValues) {
             containerColor = c.accent, contentColor = c.onAccent,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = padding.calculateBottomPadding() + 20.dp),
         ) { Icon(Icons.Default.Add, "Ajouter une mesure") }
+    }
+
+    if (energyInfo) model?.energy?.let { e ->
+        ModalBottomSheet(onDismissRequest = { energyInfo = false }, containerColor = c.card) {
+            Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
+                Text("Énergie", style = MaterialTheme.typography.headlineSmall, color = c.text)
+                Spacer(Modifier.height(8.dp))
+                e.notes.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium, color = c.text, modifier = Modifier.padding(top = 4.dp)) }
+                Spacer(Modifier.height(12.dp))
+                Text("Sans montre, la dépense est une estimation (à ±10-15 % près). Une montre ou un tracker Withings la mesure ; elle passe alors avant le calcul. " +
+                    "Le métabolisme de base se met à jour à chaque pesée.",
+                    style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+            }
+        }
     }
 
     explain?.let { (title, score) ->
@@ -276,5 +298,51 @@ fun syncText(running: Boolean, last: Long): String {
         min < 60 -> "Synchronisé il y a $min min"
         min < 24 * 60 -> "Synchronisé il y a ${min / 60} h"
         else -> "Synchronisé il y a ${min / 1440} j"
+    }
+}
+
+/** Consommé (repas), dépensé (repos + activité), besoin pour garder son poids. */
+@Composable
+private fun EnergyCard(e: app.monivie.data.Energy.Day, today: Boolean, onInfo: () -> Unit, onProfile: () -> Unit) {
+    val c = Palette.colors
+    MvCard(onClick = onInfo) {
+        CardHeader(Category.NUTRITION, "Énergie", trailing = "kcal")
+        Row(Modifier.fillMaxWidth()) {
+            @Composable fun Col(label: String, v: Double?, note: String?, mod: Modifier) = Column(mod) {
+                Text(label, style = MaterialTheme.typography.bodySmall, color = c.textSecondary, maxLines = 1)
+                Text(v?.let { Fmt.num(app.monivie.data.Energy.round(it), 0) } ?: "—", style = MaterialTheme.typography.headlineSmall, color = c.text)
+                if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = c.textSecondary, maxLines = 1)
+            }
+            val now = if (today) "à " + java.time.LocalTime.now().let { "%d h %02d".format(it.hour, it.minute) } else null
+            Col("Consommées", e.eaten, null, Modifier.weight(1f))
+            Col("Dépensées", e.burned, now, Modifier.weight(1f))
+            Col("Besoin", e.need, "pour la journée", Modifier.weight(1f))
+        }
+        val need = e.need
+        if (need != null && need > 0) {
+            Spacer(Modifier.height(12.dp))
+            val eaten = e.eaten ?: 0.0
+            if (e.eaten != null) androidx.compose.material3.LinearProgressIndicator(
+                progress = { (eaten / need).toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(8.dp),
+                color = if (eaten > need * 1.05) c.bad else c.category(Category.NUTRITION), trackColor = c.field,
+            )
+            if (e.eaten != null) Spacer(Modifier.height(8.dp))
+            val rest = need - eaten
+            Text(
+                when {
+                    e.eaten == null -> "Aucun repas enregistré : reliez MyFitnessPal à Health Connect pour voir ce qu'il reste à manger."
+                    rest >= 0 -> "Encore ${Fmt.num(app.monivie.data.Energy.round(rest), 0)} kcal pour couvrir votre besoin."
+                    else -> "${Fmt.num(app.monivie.data.Energy.round(-rest), 0)} kcal au-dessus de votre besoin."
+                },
+                style = MaterialTheme.typography.bodySmall, color = c.textSecondary,
+            )
+        }
+        if (e.profileMissing) {
+            Spacer(Modifier.height(8.dp))
+            Text("Indiquez votre date de naissance, votre sexe et votre taille dans le profil pour estimer votre dépense et votre besoin.",
+                style = MaterialTheme.typography.bodySmall, color = c.accent,
+                modifier = Modifier.clickable(onClick = onProfile))
+        }
     }
 }

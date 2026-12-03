@@ -154,6 +154,16 @@ class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(cont
         }
 
     /** Nombre de valeurs par source (écran « Données »). */
+    /** Nombre de jours avec une valeur, par mesure, pour une source (« withings », ou « hc:com.withings… »). */
+    fun daysByMetric(source: String): Map<Metric, Int> {
+        val out = mutableMapOf<Metric, Int>()
+        readableDatabase.rawQuery("SELECT metric, COUNT(DISTINCT day) FROM daily WHERE source = ? OR source LIKE ? GROUP BY metric",
+            arrayOf(source, "$source:%")).use { c ->
+            while (c.moveToNext()) Metric.of(c.getString(0))?.let { out[it] = c.getInt(1) }
+        }
+        return out
+    }
+
     fun countsBySource(): Map<String, Int> {
         val out = mutableMapOf<String, Int>()
         readableDatabase.rawQuery("SELECT source, COUNT(*) FROM daily GROUP BY source", null).use { c ->

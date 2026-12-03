@@ -167,7 +167,8 @@ class HealthConnectTest {
         assertEquals(DAYS.toInt() + 1, repo.series(Metric.WEIGHT, start, today).size)
         assertEquals(w[y]!!, repo.value(Metric.WEIGHT, y)!!, 1e-9)
         // Pas de montre qui mesure les calories totales : pas de « 1 500 kcal » estimées par Health Connect
-        assertTrue("calories totales estimées : ${repo.series(Metric.TOTAL_KCAL, start, today)}", repo.series(Metric.TOTAL_KCAL, start, today).isEmpty())
+        val hcTotal = app.db.daily(Metric.TOTAL_KCAL, start, today).values.flatMap { it.keys }.filter { it.startsWith("hc") }
+        assertTrue("calories totales estimées par Health Connect : $hcTotal", hcTotal.isEmpty())
         // Une appli qui les enregistre vraiment : on les lit, au nom de cette appli
         val tk = at(y, 0)
         client.insertRecords(listOf(TotalCaloriesBurnedRecord(startTime = tk.toInstant(), startZoneOffset = tk.offset,
@@ -175,9 +176,17 @@ class HealthConnectTest {
         app.prefs.lastSync = 0
         repo.syncNow()
         assertEquals(2150.0, repo.value(Metric.TOTAL_KCAL, y)!!, 0.5)
-        assertEquals(1, repo.series(Metric.TOTAL_KCAL, start, today).size)
+        assertTrue(repo.sources(Metric.TOTAL_KCAL, y, y).single().startsWith("hc:"))
         // Pas : l'appli d'origine est nommée quand elle est seule
         assertTrue(repo.sources(Metric.STEPS, y, y).single().startsWith("hc:"))
+        // Une appli qui recopie un historique ancien après coup (comme Withings à la connexion) : il est relu
+        val old = today.minusDays(200)
+        val ot = at(old, 7)
+        client.insertRecords(listOf(WeightRecord(time = ot.toInstant(), zoneOffset = ot.offset, weight = Mass.kilograms(81.3), metadata = meta)))
+        app.prefs.lastSync = 0
+        repo.syncNow()
+        assertEquals(81.3, repo.value(Metric.WEIGHT, old)!!, 1e-6)
+        client.deleteRecords(WeightRecord::class, TimeRangeFilter.between(old.atStartOfDay(zone).toInstant(), old.plusDays(1).atStartOfDay(zone).toInstant()))
         // Les écrans de Health Connect s'ouvrent
         assertTrue(app.hc.connectedApps().none { it.packageName == ctx.packageName })
     }

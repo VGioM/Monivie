@@ -299,7 +299,14 @@ private fun WithingsPage() {
         }
         if (connected) {
             MvCard {
-                Text(syncText(sync.running, sync.last), style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+                Text(if (sync.running) "Synchronisation en cours… La première fois, Moni-vie relit jusqu'à 5 ans d'historique : cela peut prendre une minute."
+                    else syncText(false, sync.last), style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+                if (sync.running) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp), color = c.accent)
+                // Ce qui est arrivé de Withings, et les erreurs éventuelles
+                val report = remember(sync.last, sync.running) { p.withingsLastReport }
+                if (!sync.running && report != null) report.lines().forEachIndexed { i, line ->
+                    Text(line, style = MaterialTheme.typography.bodySmall, color = if (i == 0) c.text else c.bad, modifier = Modifier.padding(top = 4.dp))
+                }
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = { scope.launch { app.repo.syncNow() } }, enabled = !sync.running, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent)) { Text("Synchroniser maintenant") }
@@ -507,12 +514,12 @@ private fun ProfilePage() {
     fun saveHeight(text: String) {
         height = text
         val v = parseNumber(text)
-        if (v != null && v in 100.0..250.0) { p.heightCm = v; p.heightManual = true; app.repo.computeDerived(); app.repo.changed() }
+        if (v != null && v in 100.0..250.0) { p.heightCm = v; p.heightManual = true; app.repo.recomputeInBackground() }
         else if (text.isBlank()) { p.heightManual = false }
     }
 
     MvCard {
-        Text("Utilisé pour l'IMC et l'en-tête du rapport médecin. Reste sur ce téléphone.", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
+        Text("Sert à l'IMC, au calcul du métabolisme de base et des calories dépensées, et à l'en-tête du rapport médecin. Reste sur ce téléphone.", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(name, { name = it; p.name = it }, label = { Text("Nom et prénom") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
@@ -521,7 +528,7 @@ private fun ProfilePage() {
         }
         Spacer(Modifier.height(8.dp))
         Text("Sexe", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
-        Chips(listOf("", "F", "H"), sex, { when (it) { "F" -> "Femme"; "H" -> "Homme"; else -> "Non précisé" } }, { sex = it; p.sex = it })
+        Chips(listOf("", "F", "H"), sex, { when (it) { "F" -> "Femme"; "H" -> "Homme"; else -> "Non précisé" } }, { sex = it; p.sex = it; app.repo.recomputeInBackground() })
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(height, { saveHeight(it) }, label = { Text("Taille (cm)") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
@@ -535,7 +542,7 @@ private fun ProfilePage() {
             onDismissRequest = { pick = false },
             confirmButton = {
                 TextButton(onClick = {
-                    state.selectedDateMillis?.let { birth = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate(); p.birthDate = birth }
+                    state.selectedDateMillis?.let { birth = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate(); p.birthDate = birth; app.repo.recomputeInBackground() }
                     pick = false
                 }) { Text("OK") }
             },
