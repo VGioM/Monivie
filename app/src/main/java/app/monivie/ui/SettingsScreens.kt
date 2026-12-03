@@ -1,8 +1,16 @@
 package app.monivie.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Checkbox
@@ -775,16 +783,28 @@ private fun TodayLayoutPage() {
     var hidden by remember { mutableStateOf(p.todayHidden) }
     var hiddenMetrics by remember { mutableStateOf(p.hiddenMetrics) }
     var open by remember { mutableStateOf<TodaySection?>(null) }
+    // Glisser-déposer : bloc saisi, décalage du doigt, hauteur de chaque bloc
+    var dragging by remember { mutableStateOf<TodaySection?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val heights = remember { mutableStateMapOf<TodaySection, Int>() }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     fun save() { p.todayOrder = order.map { it.key }; p.todayHidden = hidden; p.hiddenMetrics = hiddenMetrics; app.repo.changed() }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Choisissez les blocs de l'écran Aujourd'hui et leur ordre. Touchez un bloc pour choisir ses mesures. " +
+        Text("Choisissez les blocs de l'écran Aujourd'hui. Pour changer l'ordre, maintenez la poignée ≡ et faites glisser le bloc. " +
+            "Touchez un bloc pour choisir ses mesures. " +
             "Un bloc sans donnée ne s'affiche pas, même coché.",
             style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, modifier = Modifier.padding(horizontal = 4.dp))
         MvCard {
-            order.forEachIndexed { i, sec ->
+            order.forEachIndexed { i, sec -> androidx.compose.runtime.key(sec) {
                 val visible = sec.key !in hidden
                 val metrics = sec.category?.let { CARD_METRICS[it] }.orEmpty()
+                val lifted = dragging == sec
+                Column(Modifier
+                    .onGloballyPositioned { heights[sec] = it.size.height }
+                    .zIndex(if (lifted) 1f else 0f)
+                    .graphicsLayer { translationY = if (lifted) dragOffset else 0f; shadowElevation = if (lifted) 12f else 0f; shape = RoundedCornerShape(12.dp); clip = lifted }
+                    .background(if (lifted) c.card else androidx.compose.ui.graphics.Color.Transparent)) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Switch(visible, { on -> hidden = if (on) hidden - sec.key else hidden + sec.key; save() },
                         colors = SwitchDefaults.colors(checkedTrackColor = c.accent))
@@ -797,12 +817,26 @@ private fun TodayLayoutPage() {
                                 style = MaterialTheme.typography.bodySmall, color = c.accent)
                         }
                     }
-                    IconButton(onClick = { order = order.swap(i, i - 1); save() }, enabled = i > 0) {
-                        Icon(Icons.Default.KeyboardArrowUp, "Monter", tint = if (i > 0) c.text else c.separator)
-                    }
-                    IconButton(onClick = { order = order.swap(i, i + 1); save() }, enabled = i < order.lastIndex) {
-                        Icon(Icons.Default.KeyboardArrowDown, "Descendre", tint = if (i < order.lastIndex) c.text else c.separator)
-                    }
+                    // Poignée : on la tient et on glisse ; le bloc change de place dès qu'il dépasse la moitié du voisin
+                    Icon(Icons.Default.DragHandle, "Déplacer « ${sec.title} »", tint = c.textSecondary,
+                        modifier = Modifier.size(48.dp).padding(12.dp).pointerInput(sec) {
+                            detectDragGestures(
+                                onDragStart = { dragging = sec; dragOffset = 0f; open = null; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
+                                onDragEnd = { dragging = null; dragOffset = 0f; save() },
+                                onDragCancel = { dragging = null; dragOffset = 0f; save() },
+                            ) { change, amount ->
+                                change.consume()
+                                dragOffset += amount.y
+                                val idx = order.indexOf(sec)
+                                if (dragOffset > 0 && idx < order.lastIndex) {
+                                    val h = heights[order[idx + 1]] ?: 0
+                                    if (dragOffset > h / 2f) { order = order.swap(idx, idx + 1); dragOffset -= h; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+                                } else if (dragOffset < 0 && idx > 0) {
+                                    val h = heights[order[idx - 1]] ?: 0
+                                    if (-dragOffset > h / 2f) { order = order.swap(idx, idx - 1); dragOffset += h; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+                                }
+                            }
+                        })
                 }
                 if (open == sec) Column(Modifier.padding(start = 56.dp, bottom = 8.dp)) {
                     metrics.forEach { m ->
@@ -815,7 +849,8 @@ private fun TodayLayoutPage() {
                     }
                 }
                 if (i < order.lastIndex) HorizontalDivider(color = c.separator)
-            }
+                }
+            } }
         }
         OutlinedButton(onClick = {
             p.resetTodayLayout(); order = TodaySection.ordered(emptyList()); hidden = emptySet(); hiddenMetrics = emptySet(); open = null; app.repo.changed()
