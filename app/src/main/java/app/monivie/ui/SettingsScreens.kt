@@ -2,6 +2,7 @@ package app.monivie.ui
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -135,6 +136,15 @@ fun SettingsScreen(padding: PaddingValues) {
         item {
             SettingGroup {
                 SettingRow("Profil", "Nom, naissance, taille : pour l'IMC et le rapport", Icons.Default.Person, c.category(Category.SLEEP)) { nav.push(Route.Sub(Page.PROFILE)) }
+                HorizontalDivider(color = c.separator, modifier = Modifier.padding(start = 64.dp))
+                val bk by app.backup.state.collectAsState()
+                SettingRow("Sauvegarde",
+                    when {
+                        bk.error.isNotEmpty() && app.backup.hasDestination -> "Dernière sauvegarde en échec"
+                        bk.last > 0 -> "Dernière : " + backupAgo(bk.last)
+                        else -> "Aucune : à faire pour ne rien perdre"
+                    },
+                    Icons.Default.Backup, c.category(Category.VITALS)) { nav.push(Route.Sub(Page.BACKUP)) }
             }
         }
         item { SectionTitle("Appli") }
@@ -171,6 +181,7 @@ fun SubScreen(page: Page, padding: PaddingValues) {
                 Page.HEALTH_CONNECT -> HealthConnectPage()
                 Page.WITHINGS -> WithingsPage()
                 Page.DATA -> DataPage()
+                Page.BACKUP -> BackupPage()
                 Page.APPEARANCE -> AppearancePage()
                 Page.TODAY_LAYOUT -> TodayLayoutPage()
                 Page.UPDATES -> UpdatesPage()
@@ -609,7 +620,7 @@ fun AboutPage() {
         Spacer(Modifier.height(8.dp))
         Text("Confidentialité", style = MaterialTheme.typography.titleMedium, color = c.text)
         Text(
-            "• Vos données de santé restent sur ce téléphone, dans le stockage privé de Moni-vie (exclu des sauvegardes).\n" +
+            "• Vos données de santé restent sur ce téléphone, dans le stockage privé de Moni-vie (exclu des sauvegardes d'Android). Réglages › Sauvegarde permet d'en garder une copie chiffrée par votre mot de passe, là où vous le choisissez.\n" +
                 "• Health Connect : lecture seule, uniquement les types que vous autorisez.\n" +
                 "• Withings : échanges directs entre ce téléphone et Withings, avec votre propre accès développeur.\n" +
                 "• Aucun compte Moni-vie, aucune publicité, aucune statistique d'usage.\n" +

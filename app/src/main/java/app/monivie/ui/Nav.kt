@@ -22,6 +22,7 @@ enum class Page(val title: String) {
     HEALTH_CONNECT("Health Connect"),
     WITHINGS("Withings"),
     DATA("Sources et données"),
+    BACKUP("Sauvegarde"),
     APPEARANCE("Apparence"),
     TODAY_LAYOUT("Écran Aujourd'hui"),
     UPDATES("Mises à jour"),

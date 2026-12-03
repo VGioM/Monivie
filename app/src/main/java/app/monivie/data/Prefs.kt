@@ -52,8 +52,7 @@ class Prefs(context: Context, name: String = "monivie") {
     fun resetTodayLayout() = sp.edit { remove("today_order"); remove("today_hidden"); remove("hidden_metrics"); remove("today_essentials") }
 
     var sourceOrder: List<String>
-        get() = sp.getString("source_order", null)?.split(",")?.filter { it in Sources.defaultOrder }
-            ?.let { it + (Sources.defaultOrder - it.toSet()) } ?: Sources.defaultOrder
+        get() = sp.getString("source_order", null)?.split(",")?.let { Sources.completeOrder(it) } ?: Sources.defaultOrder
         set(v) = sp.edit { putString("source_order", v.joinToString(",")) }
 
     // --- Health Connect ---
@@ -115,6 +114,60 @@ class Prefs(context: Context, name: String = "monivie") {
         get() = sp.getBoolean("auto_updates", true)
         set(v) = sp.edit { putBoolean("auto_updates", v) }
 
+    // --- Sauvegarde ---
+    /** Mot de passe des sauvegardes, chiffré par une clé du téléphone (Android Keystore). */
+    var backupSecret: String by string("backup_secret")
+    /** Dossier choisi pour les sauvegardes automatiques (adresse Android), "" = aucun. */
+    var backupFolder: String by string("backup_folder")
+    var backupFolderName: String by string("backup_folder_name")
+    var backupAuto: Boolean
+        get() = sp.getBoolean("backup_auto", true)
+        set(v) = sp.edit { putBoolean("backup_auto", v) }
+    var backupLast: Long
+        get() = sp.getLong("backup_last", 0)
+        set(v) = sp.edit { putLong("backup_last", v) }
+    var backupLastWhere: String by string("backup_last_where")
+    var backupError: String by string("backup_error")
+    var webdavUrl: String by string("webdav_url")
+    var webdavUser: String by string("webdav_user")
+    /** Mot de passe du NAS, chiffré comme [backupSecret]. */
+    var webdavPass: String by string("webdav_pass")
+
+    /**
+     * Réglages repris dans une sauvegarde : tout, sauf ce qui ne vaut que pour ce téléphone
+     * (synchro Health Connect, réglages et mots de passe de sauvegarde chiffrés par ce téléphone).
+     */
+    fun exportJson(): String {
+        val o = org.json.JSONObject()
+        for ((k, v) in sp.all) {
+            if (!portable(k) || v == null) continue
+            val t = when (v) { is Boolean -> "b"; is Int -> "i"; is Long -> "l"; is Float -> "f"; is String -> "s"; else -> continue }
+            o.put(k, org.json.JSONObject().put("t", t).put("v", v))
+        }
+        return o.toString()
+    }
+
+    /** Remet les réglages d'une sauvegarde (ceux propres à ce téléphone sont gardés). */
+    fun importJson(json: String) {
+        val o = org.json.JSONObject(json)
+        sp.edit(commit = true) {
+            sp.all.keys.filter { portable(it) }.forEach { remove(it) }
+            for (k in o.keys()) {
+                if (!portable(k)) continue
+                val e = o.getJSONObject(k)
+                when (e.getString("t")) {
+                    "b" -> putBoolean(k, e.getBoolean("v")); "i" -> putInt(k, e.getInt("v")); "l" -> putLong(k, e.getLong("v"))
+                    "f" -> putFloat(k, e.getDouble("v").toFloat()); "s" -> putString(k, e.getString("v"))
+                }
+            }
+            // Health Connect de ce téléphone : relu en entier
+            remove("hc_changes"); remove("hc_synced")
+        }
+        _theme.value = sp.getInt("theme", 0)
+    }
+
+    private fun portable(key: String) = key !in LOCAL_KEYS && !key.startsWith("backup_") && !key.startsWith("webdav_")
+
     private fun string(key: String) = object : kotlin.properties.ReadWriteProperty<Any, String> {
         override fun getValue(thisRef: Any, property: kotlin.reflect.KProperty<*>): String = sp.getString(key, "") ?: ""
         override fun setValue(thisRef: Any, property: kotlin.reflect.KProperty<*>, value: String) = sp.edit { putString(key, value) }
@@ -126,5 +179,6 @@ class Prefs(context: Context, name: String = "monivie") {
          * ouverte : Moni-vie intercepte la réponse avant (Withings refuse localhost et les IP).
          */
         const val DEFAULT_REDIRECT = "https://example.com/monivie/withings"
+        private val LOCAL_KEYS = setOf("hc_changes", "hc_synced", "hc_data_version", "last_sync")
     }
 }

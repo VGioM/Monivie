@@ -26,6 +26,7 @@ class MonivieApp : Application() {
     lateinit var report: Report; private set
     lateinit var appleImport: app.monivie.data.AppleHealthImport; private set
     lateinit var updater: Updater; private set
+    lateinit var backup: app.monivie.data.Backup; private set
 
     override fun onCreate() {
         super.onCreate()
@@ -37,6 +38,12 @@ class MonivieApp : Application() {
         report = Report(this, repo, prefs)
         appleImport = app.monivie.data.AppleHealthImport(this, db, prefs) { repo.computeDerived(); repo.changed() }
         updater = Updater(this)
+        backup = app.monivie.data.Backup(this, prefs, db, Http.client) { repo.computeDerived(); repo.changed(); repo.syncInBackground() }
+        // Sauvegarde automatique (au plus une fois par jour) après chaque synchro terminée
+        scope.launch {
+            var wasRunning = false
+            repo.sync.collect { s -> if (wasRunning && !s.running) backup.autoIfDue(); wasRunning = s.running }
+        }
         scope.launch { if (prefs.autoCheckUpdates) updater.check() }
     }
 }

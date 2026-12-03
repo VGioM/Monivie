@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- http est accepté pour un NAS du réseau de la maison (WebDAV) : Moni-vie le refuse ailleurs
+     (WebDav.isLocalHost), et les sauvegardes envoyées sont chiffrées. Tout le reste est en https. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -163,14 +163,31 @@ object Sources {
     const val HEALTH_CONNECT = "hc"
     const val COMPUTED = "calcul"
     const val APPLE = "apple"
+    /** Données Health Connect d'un ancien téléphone, reprises d'une sauvegarde (jamais effacées par la synchro). */
+    const val ARCHIVE = "sauvegarde"
 
-    val defaultOrder = listOf(MANUAL, WITHINGS, HEALTH_CONNECT, APPLE, COMPUTED)
+    val defaultOrder = listOf(MANUAL, WITHINGS, HEALTH_CONNECT, APPLE, ARCHIVE, COMPUTED)
+
+    /** Source d'une ligne restaurée : « hc:… » → « sauvegarde:hc:… », le reste inchangé. */
+    fun restored(source: String): String =
+        if (source == HEALTH_CONNECT || source.startsWith("$HEALTH_CONNECT:")) "$ARCHIVE:$source" else source
+
+    /** Ordre enregistré complété des sources apparues depuis : chacune juste après celle qui la précède par défaut. */
+    fun completeOrder(saved: List<String>): List<String> {
+        val out = saved.filter { it in defaultOrder }.distinct().toMutableList()
+        for ((i, s) in defaultOrder.withIndex()) if (s !in out) {
+            val prev = defaultOrder.take(i).lastOrNull { it in out }
+            if (prev == null) out.add(0, s) else out.add(out.indexOf(prev) + 1, s)
+        }
+        return out
+    }
 
     fun label(source: String): String = when {
         source == MANUAL -> "Saisie manuelle"
         source == WITHINGS -> "Withings"
         source == COMPUTED -> "Calcul Moni-vie"
         source == APPLE -> "Apple Santé (import)"
+        source == ARCHIVE || source.startsWith("$ARCHIVE:") -> "Sauvegarde restaurée"
         source.startsWith(HEALTH_CONNECT) -> "Health Connect"
         else -> source
     }

@@ -2,8 +2,10 @@ package app.monivie.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -14,32 +16,107 @@ import java.time.ZoneId
  * - `samples` : les mesures ponctuelles horodatées (pesées, tensions…), pour le détail et le rapport ;
  * - `workouts` : les séances de sport.
  */
-class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(context, name, null, 2) {
+class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(context, name, null, VERSION) {
 
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            "CREATE TABLE daily (metric TEXT NOT NULL, day TEXT NOT NULL, source TEXT NOT NULL, value REAL NOT NULL, " +
-                "PRIMARY KEY (metric, day, source))"
-        )
-        db.execSQL(
-            "CREATE TABLE samples (metric TEXT NOT NULL, time INTEGER NOT NULL, source TEXT NOT NULL, value REAL NOT NULL, " +
-                "PRIMARY KEY (metric, time, source))"
-        )
-        db.execSQL("CREATE INDEX samples_time ON samples (time)")
-        db.execSQL("CREATE INDEX daily_day ON daily (day)")
-        createWorkouts(db)
-    }
-
-    private fun createWorkouts(db: SQLiteDatabase) {
-        db.execSQL(
-            "CREATE TABLE IF NOT EXISTS workouts (id TEXT PRIMARY KEY, source TEXT NOT NULL, sport TEXT NOT NULL, " +
-                "start INTEGER NOT NULL, end_time INTEGER NOT NULL, distance REAL, kcal REAL, avg_hr REAL, max_hr REAL, title TEXT)"
-        )
-        db.execSQL("CREATE INDEX IF NOT EXISTS workouts_start ON workouts (start)")
-    }
+    override fun onCreate(db: SQLiteDatabase) = createSchema(db)
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createWorkouts(db)
+    }
+
+    // ------------------------------------------------------------------ Sauvegarde
+
+    /** Copie complète de la base dans un fichier SQLite à part (contenu d'une sauvegarde). */
+    fun exportTo(dest: File) {
+        dest.delete()
+        SQLiteDatabase.openOrCreateDatabase(dest, null).use { out ->
+            createSchema(out)
+            out.version = VERSION
+            val src = readableDatabase
+            out.transaction {
+                for (t in TABLES) src.rawQuery("SELECT * FROM $t", null).use { c ->
+                    val cv = ContentValues()
+                    while (c.moveToNext()) {
+                        cv.clear()
+                        for (i in 0 until c.columnCount) when (c.getType(i)) {
+                            Cursor.FIELD_TYPE_NULL -> cv.putNull(c.getColumnName(i))
+                            Cursor.FIELD_TYPE_INTEGER -> cv.put(c.getColumnName(i), c.getLong(i))
+                            Cursor.FIELD_TYPE_FLOAT -> cv.put(c.getColumnName(i), c.getDouble(i))
+                            else -> cv.put(c.getColumnName(i), c.getString(i))
+                        }
+                        out.insert(t, null, cv)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Remplace toutes les données par celles d'une sauvegarde. [renameSource] change la source de
+     * chaque ligne (les données Health Connect de l'ancien téléphone deviennent une source à part).
+     * Renvoie le nombre de lignes reprises.
+     */
+    fun restoreFrom(src: File, renameSource: (String) -> String): Int {
+        var n = 0
+        SQLiteDatabase.openDatabase(src.path, null, SQLiteDatabase.OPEN_READONLY).use { inp ->
+            val tables = inp.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'", null).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(0)) }
+            }
+            if ("daily" !in tables) throw IllegalArgumentException("La sauvegarde ne contient pas de données Moni-vie.")
+            writableDatabase.transaction {
+                for (t in TABLES) delete(t, null, null)
+                for (t in TABLES) if (t in tables) inp.rawQuery("SELECT * FROM $t", null).use { c ->
+                    val cv = ContentValues()
+                    while (c.moveToNext()) {
+                        cv.clear()
+                        for (i in 0 until c.columnCount) {
+                            val col = c.getColumnName(i)
+                            when (c.getType(i)) {
+                                Cursor.FIELD_TYPE_NULL -> cv.putNull(col)
+                                Cursor.FIELD_TYPE_INTEGER -> cv.put(col, c.getLong(i))
+                                Cursor.FIELD_TYPE_FLOAT -> cv.put(col, c.getDouble(i))
+                                else -> cv.put(col, if (col == "source") renameSource(c.getString(i)) else c.getString(i))
+                            }
+                        }
+                        insertWithOnConflict(t, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                        n++
+                    }
+                }
+            }
+        }
+        return n
+    }
+
+    companion object {
+        const val VERSION = 2
+
+        /** Moyenne par jour de mesures ponctuelles (une valeur par mesure, jour et source). */
+        fun dailyFromSamples(samples: Collection<Sample>, zone: ZoneId = ZoneId.systemDefault()): List<Daily> =
+            samples.groupBy { Triple(it.metric, Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate(), it.source) }
+                .map { (k, v) -> Daily(k.first, k.second, k.third, v.map { it.value }.average()) }
+        private val TABLES = listOf("daily", "samples", "workouts")
+
+        fun createSchema(db: SQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE daily (metric TEXT NOT NULL, day TEXT NOT NULL, source TEXT NOT NULL, value REAL NOT NULL, " +
+                    "PRIMARY KEY (metric, day, source))"
+            )
+            db.execSQL(
+                "CREATE TABLE samples (metric TEXT NOT NULL, time INTEGER NOT NULL, source TEXT NOT NULL, value REAL NOT NULL, " +
+                    "PRIMARY KEY (metric, time, source))"
+            )
+            db.execSQL("CREATE INDEX samples_time ON samples (time)")
+            db.execSQL("CREATE INDEX daily_day ON daily (day)")
+            createWorkouts(db)
+        }
+
+        private fun createWorkouts(db: SQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS workouts (id TEXT PRIMARY KEY, source TEXT NOT NULL, sport TEXT NOT NULL, " +
+                    "start INTEGER NOT NULL, end_time INTEGER NOT NULL, distance REAL, kcal REAL, avg_hr REAL, max_hr REAL, title TEXT)"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS workouts_start ON workouts (start)")
+        }
     }
 
     // ------------------------------------------------------------------ Séances
@@ -254,10 +331,4 @@ class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(cont
         }
     }
 
-    companion object {
-        /** Moyenne par jour de mesures ponctuelles (une valeur par mesure, jour et source). */
-        fun dailyFromSamples(samples: Collection<Sample>, zone: ZoneId = ZoneId.systemDefault()): List<Daily> =
-            samples.groupBy { Triple(it.metric, Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate(), it.source) }
-                .map { (k, v) -> Daily(k.first, k.second, k.third, v.map { it.value }.average()) }
-    }
 }

@@ -21,6 +21,7 @@
 - **Rapport pour le médecin** (PDF) : synthèse par catégorie avec évolution, tension classée selon les seuils de la Société européenne d'hypertension (mesure à domicile 135/85), tableau des mesures, sommeil et index d'apnées, courbes, vos notes. **Export CSV** de toutes les données.
 - **Sport** : vos séances (course, vélo, natation, musculation…) venues de Health Connect, de Withings ou de l'export Apple Santé, sans doublon, avec bilan par semaine, mois ou année. Les calories brûlées sont celles de l'appareil quand il les mesure ; sinon Moni-vie les calcule d'après votre fréquence cardiaque (équation de Keytel), votre vitesse (équations de l'ACSM) ou le type d'activité (tables MET), et dit toujours comment. Une séance peut être ajoutée à la main et enregistrée aussi dans Health Connect.
 - **Saisie manuelle** : tension, poids, glycémie, température, SpO₂… avec contrôle des valeurs.
+- **Sauvegarde chiffrée** : tout Moni-vie (données, historique Health Connect, réglages, accès Withings) dans un seul fichier protégé par votre mot de passe. À envoyer vers Proton Drive ou ailleurs en un geste, ou automatique chaque jour vers un dossier et/ou un NAS (WebDAV). Restauration sur un nouveau téléphone.
 - **Thème clair et sombre.**
 
 <img src="docs/screenshots/5-rapport.png" width="200" alt="Préparation du rapport" />
@@ -53,9 +54,20 @@ Quand plusieurs sources donnent la même mesure le même jour, l'ordre de priori
 
 Sur l'iPhone : *Santé › photo de profil › Exporter toutes les données de santé*, envoyez `export.zip` sur le téléphone Android, puis *Réglages › Sources et données › Importer*.
 
+## Sauvegarde
+
+Health Connect et Moni-vie gardent tout sur le téléphone : s'il est perdu, l'historique l'est aussi. *Réglages › Sauvegarde* :
+
+1. **Mot de passe** : il chiffre chaque sauvegarde (PBKDF2-SHA256 210 000 itérations, AES-256-GCM). Sans lui, le fichier est illisible, y compris pour Moni-vie : gardez-le dans un gestionnaire de mots de passe.
+2. **Sauvegarder et partager** : crée le fichier `Moni-vie-AAAA-MM-JJ_HHhMM.monivie` et ouvre le menu de partage (Proton Drive, e-mail, autre cloud…).
+3. **Automatique** : une fois par jour, après la synchro qui suit l'ouverture de l'appli (rien en arrière-plan), vers un dossier du téléphone et/ou un **NAS en WebDAV** (UGREEN, Synology, Nextcloud…). Les 7 dernières sont gardées. Sur le réseau de la maison, `http://` est accepté (le fichier est chiffré) ; ailleurs, `https://` est exigé.
+4. **Restaurer** : sur un nouveau téléphone, choisir le fichier et entrer le mot de passe. L'historique Health Connect de l'ancien téléphone devient la source « Sauvegarde restaurée » (la synchro ne l'efface pas) ; Withings et Health Connect sont relus.
+
+<img src="docs/screenshots/12-sauvegarde.png" width="200" alt="Sauvegarde" />
+
 ## Confidentialité
 
-Les données restent sur le téléphone, dans le stockage privé de l'appli (sauvegarde Android désactivée). Pas de compte, pas de publicité, pas de statistiques. Les seules connexions : l'API Withings si vous la reliez, et GitHub pour vérifier les mises à jour.
+Les données restent sur le téléphone, dans le stockage privé de l'appli (sauvegarde Android désactivée) ; elles n'en sortent que dans une sauvegarde chiffrée, là où vous l'envoyez. Pas de compte, pas de publicité, pas de statistiques. Les seules connexions : l'API Withings si vous la reliez, votre NAS si vous en réglez un, et GitHub pour vérifier les mises à jour.
 
 > Moni-vie n'est pas un dispositif médical. Les scores sont des estimations ; parlez de vos mesures à un professionnel de santé.
 
