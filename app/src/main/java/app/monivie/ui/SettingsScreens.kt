@@ -1,5 +1,11 @@
 package app.monivie.ui
 
+import app.monivie.data.Prefs
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -291,7 +297,8 @@ private fun WithingsPage() {
         MvCard {
             Text("Withings", style = MaterialTheme.typography.titleLarge, color = c.text)
             Text(
-                "Connexion directe à votre compte Withings : toutes les mesures de vos appareils (balance, Sleep Analyzer, tensiomètre, montre, thermomètre), y compris le score de sommeil, la VFC nocturne et l'index d'apnées, que Health Connect ne transmet pas toujours.",
+                if (connected) "Moni-vie lit directement votre compte Withings : toutes les mesures de vos appareils, sommeil compris."
+                else "Balance, montre, tensiomètre, Sleep Analyzer… Deux façons de les relier à Moni-vie :",
                 style = MaterialTheme.typography.bodyMedium, color = c.textSecondary,
             )
             Spacer(Modifier.height(8.dp))
@@ -317,38 +324,9 @@ private fun WithingsPage() {
                 OutlinedButton(onClick = { confirmDisconnect = true }, modifier = Modifier.fillMaxWidth()) { Text("Se déconnecter", color = c.bad) }
             }
         } else {
-            MvCard {
-                Text("Mise en place (une seule fois, gratuit)", style = MaterialTheme.typography.titleMedium, color = c.text)
-                Spacer(Modifier.height(6.dp))
-                Step(1, "Sur ordinateur ou téléphone, créez un compte développeur Withings gratuit, puis une application « Public API integration » (usage personnel).")
-                OutlinedButton(onClick = { openUrl(context, "https://developer.withings.com/dashboard/") }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Ouvrir le tableau de bord Withings", color = c.text)
-                }
-                Step(2, "Dans « Callback URL », collez exactement cette adresse (elle n'est jamais ouverte, Moni-vie intercepte la réponse) :")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(redirect, style = MaterialTheme.typography.bodyMedium, color = c.accent, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { copy(context, redirect) }) { Icon(Icons.Default.ContentCopy, "Copier", tint = c.text) }
-                }
-                Step(3, "Recopiez ici le « Client ID » et le « Client Secret » de l'application créée :")
-                OutlinedTextField(clientId, { clientId = it.trim() }, label = { Text("Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(secret, { secret = it.trim() }, label = { Text("Client Secret") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(redirect, { redirect = it.trim() }, label = { Text("Callback URL (avancé)") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
-                Step(4, "Connectez-vous à votre compte Withings et acceptez le partage.")
-                Button(
-                    onClick = {
-                        p.withingsClientId = clientId; p.withingsSecret = secret; p.withingsRedirect = redirect
-                        context.startActivity(Intent(context, WithingsLoginActivity::class.java))
-                    },
-                    enabled = clientId.isNotBlank() && secret.isNotBlank() && redirect.startsWith("https://"),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
-                ) { Text("Se connecter à Withings") }
-                Text("L'identifiant, le secret et les jetons restent sur ce téléphone.", style = MaterialTheme.typography.bodySmall, color = c.textSecondary,
-                    modifier = Modifier.padding(top = 6.dp))
+            WithingsSetup(clientId, { clientId = it }, secret, { secret = it }, redirect, { redirect = it }) {
+                p.withingsClientId = clientId; p.withingsSecret = secret; p.withingsRedirect = redirect
+                context.startActivity(Intent(context, WithingsLoginActivity::class.java))
             }
         }
     }
@@ -644,4 +622,133 @@ fun openUrl(context: Context, url: String) {
 fun copy(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Moni-vie", text))
     toast(context, "Copié")
+}
+
+/** Nettoie un code collé : espaces, retours à la ligne, guillemets. */
+private fun cleanCode(t: String) = t.filterNot { it.isWhitespace() || it == '"' || it == '\'' }
+
+/** Les identifiants Withings font 64 caractères hexadécimaux. */
+private fun looksLikeWithingsCode(t: String) = t.length == 64 && t.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+
+/**
+ * Mise en place de Withings pour quelqu'un qui n'y connaît rien : d'abord le chemin sans réglage
+ * (Health Connect), puis la connexion complète, champ par champ, avec boutons « Coller ».
+ */
+@Composable
+private fun WithingsSetup(
+    clientId: String, onClientId: (String) -> Unit,
+    secret: String, onSecret: (String) -> Unit,
+    redirect: String, onRedirect: (String) -> Unit,
+    onConnect: () -> Unit,
+) {
+    val app = LocalApp.current
+    val c = Palette.colors
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var expanded by remember { mutableStateOf(clientId.isNotBlank()) }
+    var advanced by remember { mutableStateOf(redirect != Prefs.DEFAULT_REDIRECT) }
+    fun paste(): String = cleanCode(clipboard.getText()?.text.orEmpty())
+
+    // 1. Le plus simple
+    MvCard {
+        Text("Le plus simple : via Health Connect", style = MaterialTheme.typography.titleMedium, color = c.text)
+        Text("Aucun réglage dans Moni-vie. Dans l'appli Withings, activez le partage avec Health Connect et autorisez le poids, " +
+            "la composition corporelle, la tension et les pas. Moni-vie les récupère ensuite tout seul.",
+            style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
+        Text("Limite : le score de sommeil, la VFC de la nuit et l'index d'apnées (Sleep Analyzer) ne passent pas par Health Connect.",
+            style = MaterialTheme.typography.bodySmall, color = c.textSecondary, modifier = Modifier.padding(top = 6.dp))
+        if (app.hc.isInstalled(HealthConnect.WITHINGS_PACKAGE)) {
+            OutlinedButton(onClick = {
+                context.packageManager.getLaunchIntentForPackage(HealthConnect.WITHINGS_PACKAGE)?.let { context.startActivity(it) }
+            }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Ouvrir l'appli Withings", color = c.text) }
+        }
+    }
+
+    // 2. La connexion complète
+    MvCard(onClick = if (expanded) null else ({ expanded = true })) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Tout récupérer : connexion directe", style = MaterialTheme.typography.titleMedium, color = c.text)
+                Text("Tout l'historique et toutes les mesures, sommeil compris. Environ 5 minutes, une seule fois, gratuit.",
+                    style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
+            }
+            if (!expanded) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.textSecondary)
+        }
+        if (!expanded) return@MvCard
+        Text("Withings demande de créer un petit « accès développeur » à votre nom : c'est lui qui autorise Moni-vie à lire votre compte, sans passer par un serveur tiers.",
+            style = MaterialTheme.typography.bodySmall, color = c.textSecondary, modifier = Modifier.padding(top = 8.dp))
+
+        Spacer(Modifier.height(8.dp))
+        Step(1, "Ouvrez le site Withings et connectez-vous avec votre compte habituel (Apple ou Google fonctionnent aussi).")
+        OutlinedButton(onClick = { openUrl(context, "https://developer.withings.com/dashboard/") }, modifier = Modifier.fillMaxWidth()) {
+            Text("Ouvrir le site Withings", color = c.text)
+        }
+
+        Step(2, "Créez une application (« Create an application ») et remplissez :")
+        FieldHint("Type", "cochez seulement « Public API integration »")
+        FieldHint("Nom", "ce que vous voulez, par exemple Moni-vie")
+        FieldHint("Callback / Redirect URL", "collez l'adresse ci-dessous")
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 28.dp)) {
+            Text(redirect, style = MaterialTheme.typography.bodyMedium, color = c.accent, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { copy(context, redirect) }) { Text("Copier", color = c.text) }
+        }
+        FieldHint("Tout le reste", "n'importe quoi : https://example.com pour les adresses")
+
+        Step(3, "Withings affiche alors un Client ID et un Client Secret. Copiez chacun, revenez ici et appuyez sur « Coller » :")
+        CodeField("Client ID", clientId, onClientId) { paste() }
+        Spacer(Modifier.height(6.dp))
+        CodeField("Client Secret", secret, onSecret, hidden = true) { paste() }
+        if (clientId.isNotBlank() && clientId == secret) {
+            Text("Le Client ID et le Client Secret sont identiques : l'un des deux a été mal collé.", style = MaterialTheme.typography.bodySmall, color = c.bad)
+        }
+
+        Step(4, "Connectez-vous à Withings et acceptez le partage. C'est fini : vos mesures arrivent toutes seules.")
+        Button(
+            onClick = onConnect,
+            enabled = clientId.isNotBlank() && secret.isNotBlank() && clientId != secret && redirect.startsWith("https://"),
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+        ) { Text("Se connecter à Withings") }
+        Text("L'identifiant, le secret et la connexion restent sur ce téléphone.", style = MaterialTheme.typography.bodySmall, color = c.textSecondary,
+            modifier = Modifier.padding(top = 6.dp))
+
+        TextButton(onClick = { advanced = !advanced }) {
+            Text(if (advanced) "Masquer les options avancées" else "Options avancées", color = c.textSecondary)
+        }
+        if (advanced) {
+            OutlinedTextField(redirect, { onRedirect(it.trim()) }, label = { Text("Adresse de retour (Callback URL)") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
+                supportingText = { Text("Doit être exactement celle déclarée chez Withings.") })
+            if (redirect != Prefs.DEFAULT_REDIRECT) TextButton(onClick = { onRedirect(Prefs.DEFAULT_REDIRECT) }) { Text("Remettre l'adresse par défaut", color = c.accent) }
+        }
+    }
+}
+
+@Composable
+private fun FieldHint(field: String, what: String) {
+    val c = Palette.colors
+    Text(buildAnnotatedString {
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = c.text)) { append("• $field : ") }
+        withStyle(SpanStyle(color = c.textSecondary)) { append(what) }
+    }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 28.dp, top = 2.dp))
+}
+
+/** Champ pour un code Withings, avec « Coller » et un contrôle de forme. */
+@Composable
+private fun CodeField(label: String, value: String, onValue: (String) -> Unit, hidden: Boolean = false, paste: () -> String) {
+    val c = Palette.colors
+    OutlinedTextField(
+        value, { onValue(cleanCode(it)) }, label = { Text(label) }, singleLine = true,
+        visualTransformation = if (hidden) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        trailingIcon = { TextButton(onClick = { paste().takeIf { it.isNotEmpty() }?.let(onValue) }) { Text("Coller", color = c.accent) } },
+        isError = value.isNotEmpty() && !looksLikeWithingsCode(value),
+        supportingText = {
+            when {
+                value.isEmpty() -> {}
+                looksLikeWithingsCode(value) -> Text("Bon format", color = c.good)
+                else -> Text("Un code Withings fait 64 caractères (ici ${value.length}) : vérifiez qu'il est complet.")
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
 }

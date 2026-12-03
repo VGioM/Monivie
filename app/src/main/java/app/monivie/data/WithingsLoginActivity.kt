@@ -75,11 +75,23 @@ class WithingsLoginActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize()) {
                         when {
                             error != null -> Text(error!!, color = c.text, modifier = Modifier.align(Alignment.Center).padding(24.dp))
-                            exchanging -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = c.accent)
+                            exchanging -> Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = c.accent)
+                                Text("Connexion réussie", style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.padding(top = 20.dp))
+                                Text("Moni-vie termine la connexion et récupère vos mesures. Vous pouvez fermer cette page : la suite continue toute seule.",
+                                    style = MaterialTheme.typography.bodyMedium, color = c.textSecondary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+                            }
                             else -> AndroidView(factory = { ctx ->
                                 WebView(ctx).apply {
+                                    // Taille réelle dès le départ : sans ça, la page de Withings (mise en
+                                    // page en hauteur d'écran) se calcule sur 0 px et reste blanche.
+                                    layoutParams = android.view.ViewGroup.LayoutParams(
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
+                                    settings.useWideViewPort = true
+                                    settings.loadWithOverviewMode = true
                                     webChromeClient = object : android.webkit.WebChromeClient() {
                                         override fun onProgressChanged(view: WebView, newProgress: Int) { this@WithingsLoginActivity.loadProgress = newProgress }
                                     }
@@ -89,6 +101,13 @@ class WithingsLoginActivity : ComponentActivity() {
 
                                         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                             if (intercept(Uri.parse(url), redirect)) view.stopLoading()
+                                        }
+
+                                        // Dernier filet : même une redirection après un formulaire ne charge jamais l'adresse de retour
+                                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                                            if (!request.isForMainFrame || !request.url.toString().startsWith(redirect)) return null
+                                            runOnUiThread { intercept(request.url, redirect) }
+                                            return android.webkit.WebResourceResponse("text/html", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
                                         }
                                     }
                                     loadUrl(url)
@@ -113,16 +132,18 @@ class WithingsLoginActivity : ComponentActivity() {
             code == null || returnedState != state -> error = "Réponse de Withings invalide."
             else -> {
                 exchanging = true
-                lifecycleScope.launch {
-                    val app = application as MonivieApp
+                // Dans la portée de l'appli : fermer la page n'interrompt pas la connexion
+                val app = application as MonivieApp
+                app.scope.launch {
                     try {
                         app.withings.exchangeCode(code)
-                        setResult(RESULT_OK)
-                        app.repo.syncInBackground()
-                        finish()
+                        runOnUiThread { if (!isFinishing) { setResult(RESULT_OK); finish() } }
+                        app.repo.syncNow()
                     } catch (t: Throwable) {
-                        exchanging = false
-                        error = "Impossible de terminer la connexion : ${t.message}\n\nVérifiez l'identifiant, le secret et l'adresse de retour."
+                        runOnUiThread {
+                            exchanging = false
+                            error = "La connexion n'a pas pu se terminer (${t.message}).\n\nRéessayez ; si le problème continue, vérifiez le Client ID et le Client Secret."
+                        }
                     }
                 }
             }
