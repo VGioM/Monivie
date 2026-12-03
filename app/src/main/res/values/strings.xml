@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Moni-vie</string>
+    <string name="update_install_canceled">Installation annulée. Appuyez sur « Installer » pour réessayer.</string>
+    <string name="update_install_stuck">Android n\'a pas affiché la demande d\'installation. Réessayez.</string>
+</resources>
