@@ -45,7 +45,11 @@ class Prefs(context: Context, name: String = "monivie") {
     var hiddenMetrics: Set<String>
         get() = sp.getString("hidden_metrics", null)?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
         set(v) = sp.edit { putString("hidden_metrics", v.joinToString(",")) }
-    fun resetTodayLayout() = sp.edit { remove("today_order"); remove("today_hidden"); remove("hidden_metrics") }
+    /** Mesures du bloc « L'essentiel », dans l'ordre. */
+    var todayEssentials: List<String>
+        get() = sp.getString("today_essentials", null)?.split(",")?.filter { it.isNotBlank() } ?: listOf("weight", "steps", "hr_resting", "sleep_total")
+        set(v) = sp.edit { putString("today_essentials", v.joinToString(",")) }
+    fun resetTodayLayout() = sp.edit { remove("today_order"); remove("today_hidden"); remove("hidden_metrics"); remove("today_essentials") }
 
     var sourceOrder: List<String>
         get() = sp.getString("source_order", null)?.split(",")?.filter { it in Sources.defaultOrder }

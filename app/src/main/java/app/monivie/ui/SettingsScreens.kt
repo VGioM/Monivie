@@ -407,7 +407,11 @@ private fun DataPage() {
             order.forEachIndexed { i, s ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("${i + 1}. ${Sources.label(s)}", style = MaterialTheme.typography.bodyLarge, color = c.text, modifier = Modifier.weight(1f))
-                    Text("${counts?.get(s) ?: 0} j", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                    val span = counts?.get(s)
+                    Text(when {
+                        span == null || span.days == 0 -> "aucune donnée"
+                        else -> "${span.days} jour${if (span.days > 1) "s" else ""}" + (span.first?.let { "\ndepuis " + Fmt.month(it) } ?: "")
+                    }, style = MaterialTheme.typography.bodySmall, color = c.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.End)
                     IconButton(onClick = { order = order.swap(i, i - 1); app.prefs.sourceOrder = order; app.repo.computeDerived(); app.repo.changed() }, enabled = i > 0) {
                         Icon(Icons.Default.ArrowUpward, "Monter", tint = if (i > 0) c.text else c.separator)
                     }
@@ -788,7 +792,8 @@ private fun TodayLayoutPage() {
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val heights = remember { mutableStateMapOf<TodaySection, Int>() }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    fun save() { p.todayOrder = order.map { it.key }; p.todayHidden = hidden; p.hiddenMetrics = hiddenMetrics; app.repo.changed() }
+    var essentials by remember { mutableStateOf(p.todayEssentials) }
+    fun save() { p.todayOrder = order.map { it.key }; p.todayHidden = hidden; p.hiddenMetrics = hiddenMetrics; p.todayEssentials = essentials; app.repo.changed() }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Choisissez les blocs de l'écran Aujourd'hui. Pour changer l'ordre, maintenez la poignée ≡ et faites glisser le bloc. " +
@@ -798,7 +803,7 @@ private fun TodayLayoutPage() {
         MvCard {
             order.forEachIndexed { i, sec -> androidx.compose.runtime.key(sec) {
                 val visible = sec.key !in hidden
-                val metrics = sec.category?.let { CARD_METRICS[it] }.orEmpty()
+                val metrics = if (sec == TodaySection.ESSENTIALS) ESSENTIAL_CHOICES else sec.category?.let { CARD_METRICS[it] }.orEmpty()
                 val lifted = dragging == sec
                 Column(Modifier
                     .onGloballyPositioned { heights[sec] = it.size.height }
@@ -812,7 +817,7 @@ private fun TodayLayoutPage() {
                         .clickable(enabled = metrics.isNotEmpty()) { open = if (open == sec) null else sec }) {
                         Text(sec.title, style = MaterialTheme.typography.bodyLarge, color = if (visible) c.text else c.textSecondary)
                         if (metrics.isNotEmpty()) {
-                            val shown = metrics.count { it.key !in hiddenMetrics }
+                            val shown = if (sec == TodaySection.ESSENTIALS) essentials.size else metrics.count { it.key !in hiddenMetrics }
                             Text(if (open == sec) "Masquer le détail" else "$shown mesure${if (shown > 1) "s" else ""} sur ${metrics.size} · modifier",
                                 style = MaterialTheme.typography.bodySmall, color = c.accent)
                         }
@@ -840,9 +845,14 @@ private fun TodayLayoutPage() {
                 }
                 if (open == sec) Column(Modifier.padding(start = 56.dp, bottom = 8.dp)) {
                     metrics.forEach { m ->
-                        val on = m.key !in hiddenMetrics
+                        val ess = sec == TodaySection.ESSENTIALS
+                        val on = if (ess) m.key in essentials else m.key !in hiddenMetrics
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
-                            .clickable { hiddenMetrics = if (on) hiddenMetrics + m.key else hiddenMetrics - m.key; save() }) {
+                            .clickable {
+                                if (ess) essentials = if (on) essentials - m.key else essentials + m.key
+                                else hiddenMetrics = if (on) hiddenMetrics + m.key else hiddenMetrics - m.key
+                                save()
+                            }) {
                             Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = c.accent))
                             Text(m.label, style = MaterialTheme.typography.bodyMedium, color = c.text)
                         }
@@ -853,7 +863,7 @@ private fun TodayLayoutPage() {
             } }
         }
         OutlinedButton(onClick = {
-            p.resetTodayLayout(); order = TodaySection.ordered(emptyList()); hidden = emptySet(); hiddenMetrics = emptySet(); open = null; app.repo.changed()
+            p.resetTodayLayout(); order = TodaySection.ordered(emptyList()); hidden = emptySet(); hiddenMetrics = emptySet(); essentials = p.todayEssentials; open = null; app.repo.changed()
         }, modifier = Modifier.fillMaxWidth()) { Text("Revenir à l'affichage par défaut", color = c.text) }
     }
 }

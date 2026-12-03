@@ -1,5 +1,8 @@
 package app.monivie.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +80,7 @@ private fun Metric.showsLatest(): Boolean = category == Category.BODY || this in
 /** Blocs de l'écran Aujourd'hui, dans l'ordre par défaut ; l'utilisateur peut les réordonner et les masquer. */
 enum class TodaySection(val key: String, val title: String, val category: Category?) {
     SCORES("scores", "Scores du jour", null),
+    ESSENTIALS("essentials", "L'essentiel", null),
     SLEEP("sleep", "Sommeil de la nuit", Category.SLEEP),
     ENERGY("energy", "Énergie", null),
     HEART("heart", "Cœur et circulation", Category.HEART),
@@ -89,8 +93,13 @@ enum class TodaySection(val key: String, val title: String, val category: Catego
     companion object {
         /** Ordre choisi (les blocs inconnus ou nouveaux sont ajoutés à la fin, à leur place par défaut). */
         fun ordered(keys: List<String>): List<TodaySection> {
-            val chosen = keys.mapNotNull { k -> entries.firstOrNull { it.key == k } }.distinct()
-            return chosen + entries.filter { it !in chosen }
+            val out = keys.mapNotNull { k -> entries.firstOrNull { it.key == k } }.distinct().toMutableList()
+            // Bloc apparu dans une nouvelle version : juste après le bloc qui le précède par défaut
+            for (e in entries) if (e !in out) {
+                val before = entries.take(e.ordinal).lastOrNull { it in out }
+                out.add(if (before == null) 0 else out.indexOf(before) + 1, e)
+            }
+            return out
         }
     }
 }
@@ -107,7 +116,30 @@ data class TodayModel(
     /** Blocs à afficher, dans l'ordre choisi. */
     val sections: List<TodaySection>,
     val workouts: List<WorkoutRow> = emptyList(),
+    val essentials: List<Essential> = emptyList(),
 )
+
+/** Une mesure du bloc « L'essentiel » : dernière valeur (même ancienne) et les 30 derniers jours. */
+data class Essential(val metric: Metric, val value: String, val note: String, val last30: List<Double?>)
+
+/** Mesures proposées pour « L'essentiel ». */
+val ESSENTIAL_CHOICES = listOf(
+    Metric.WEIGHT, Metric.BMI, Metric.FAT_RATIO, Metric.MUSCLE_MASS, Metric.STEPS, Metric.ACTIVE_KCAL, Metric.EXERCISE_MIN,
+    Metric.SLEEP_TOTAL, Metric.HR_RESTING, Metric.HRV, Metric.SYSTOLIC, Metric.SPO2, Metric.VO2MAX, Metric.RESP_RATE,
+    Metric.ENERGY_IN, Metric.GLUCOSE,
+)
+
+private fun MonivieApp.essential(m: Metric, day: LocalDate): Essential? {
+    val (d, v) = repo.latest(m, day) ?: return null
+    val series = repo.series(m, day.minusDays(29), day)
+    val value = if (m == Metric.SYSTOLIC) Fmt.num(v, 0) + (repo.value(Metric.DIASTOLIC, d)?.let { "/" + Fmt.num(it, 0) } ?: "") else Fmt.value(m, v)
+    val note = when (d) {
+        day -> if (day == LocalDate.now()) "aujourd'hui" else "ce jour-là"
+        day.minusDays(1) -> "hier"
+        else -> "le " + (if (d.year == day.year) Fmt.dayShort(d) else Fmt.dayYear(d))
+    }
+    return Essential(m, value, note, (0..29).map { series[day.minusDays(29L - it)] })
+}
 
 fun MonivieApp.todayModel(day: LocalDate): TodayModel {
     val src = Scores.Source { m, f, t -> repo.series(m, f, t) }
@@ -125,6 +157,7 @@ fun MonivieApp.todayModel(day: LocalDate): TodayModel {
         energy = repo.energy(day),
         sections = TodaySection.ordered(prefs.todayOrder).filter { it.key !in prefs.todayHidden },
         workouts = repo.workouts(day, day).map { WorkoutRow(it, repo.workoutEnergy(it)) },
+        essentials = prefs.todayEssentials.mapNotNull { k -> Metric.of(k)?.let { essential(it, day) } },
     )
 }
 
@@ -223,6 +256,7 @@ fun TodayScreen(padding: PaddingValues) {
                     TodaySection.ENERGY -> if (m.energy.let { e -> e.eaten != null || e.burned != null || e.need != null || e.profileMissing }) item(key = "energy") {
                         EnergyCard(m.energy, today = day == today, onInfo = { energyInfo = true }, onProfile = { nav.push(Route.Sub(Page.PROFILE)) })
                     }
+                    TodaySection.ESSENTIALS -> if (m.essentials.isNotEmpty()) item(key = "essentials") { EssentialsCard(m.essentials, day) }
                     TodaySection.SPORT -> if (m.workouts.isNotEmpty()) item(key = "sport") {
                         MvCard(onClick = { nav.tab = Tab.SPORT }) {
                             CardHeader(Category.ACTIVITY, "Séances de sport", trailing = "${Fmt.num(m.workouts.sumOf { it.energy.activeKcal }, 0)} kcal")
@@ -381,6 +415,35 @@ private fun EnergyCard(e: app.monivie.data.Energy.Day, today: Boolean, onInfo: (
             Text("Indiquez votre date de naissance, votre sexe et votre taille dans le profil pour estimer votre dépense et votre besoin.",
                 style = MaterialTheme.typography.bodySmall, color = c.accent,
                 modifier = Modifier.clickable(onClick = onProfile))
+        }
+    }
+}
+
+@Composable
+private fun EssentialsCard(items: List<Essential>, day: LocalDate) {
+    val c = Palette.colors
+    val nav = LocalNav.current
+    MvCard {
+        Text("L'essentiel", style = MaterialTheme.typography.titleMedium, color = c.text, modifier = Modifier.padding(bottom = 4.dp))
+        items.forEachIndexed { i, e ->
+            val color = c.category(e.metric.category)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { nav.openMetric(e.metric, Period.MONTH, day) }
+                .padding(vertical = 8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (e.metric == Metric.SYSTOLIC) "Tension" else e.metric.label, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, maxLines = 1)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(e.value, style = MaterialTheme.typography.titleLarge, color = c.text)
+                        val unit = if (e.metric == Metric.SYSTOLIC) "mmHg" else e.metric.unit
+                        if (unit.isNotEmpty() && unit != "h" && !e.value.endsWith(unit)) Text(" $unit", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, modifier = Modifier.padding(bottom = 3.dp))
+                    }
+                    Text(e.note, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                }
+                Sparkline(e.last30, color, Modifier.width(120.dp).height(40.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Voir la courbe", tint = c.textSecondary, modifier = Modifier.padding(start = 4.dp))
+            }
+            if (i < items.lastIndex) HorizontalDivider(color = c.separator)
         }
     }
 }

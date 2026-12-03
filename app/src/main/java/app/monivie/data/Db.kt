@@ -214,15 +214,15 @@ class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(cont
         return out
     }
 
-    fun countsBySource(): Map<String, Int> {
-        val out = mutableMapOf<String, Int>()
-        readableDatabase.rawQuery("SELECT source, COUNT(*) FROM daily GROUP BY source", null).use { c ->
-            while (c.moveToNext()) {
-                val s = c.getString(0).substringBefore(':')
-                out[s] = (out[s] ?: 0) + c.getInt(1)
-            }
+    /** Par source : nombre de jours qui ont au moins une donnée, et premier jour. */
+    data class SourceSpan(val days: Int, val first: LocalDate?)
+
+    fun countsBySource(): Map<String, SourceSpan> {
+        val days = mutableMapOf<String, MutableSet<String>>()
+        readableDatabase.rawQuery("SELECT DISTINCT source, day FROM daily", null).use { c ->
+            while (c.moveToNext()) days.getOrPut(c.getString(0).substringBefore(':')) { mutableSetOf() } += c.getString(1)
         }
-        return out
+        return days.mapValues { (_, d) -> SourceSpan(d.size, d.minOrNull()?.let { runCatching { LocalDate.parse(it) }.getOrNull() }) }
     }
 
     /** Toutes les valeurs journalières (export CSV). */

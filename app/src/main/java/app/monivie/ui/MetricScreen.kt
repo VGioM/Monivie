@@ -61,7 +61,51 @@ data class DetailModel(
     val sources: Set<String>,
     /** Moyenne de l'autre chiffre de la tension sur la même période. */
     val secondMean: Double?,
+    val long: LongTerm? = null,
 )
+
+/** Tout l'historique d'une mesure : années passées, début, records, courbe mois par mois. */
+data class LongTerm(
+    val yearsAgo: List<Pair<Int, Double?>>,
+    val firstDay: LocalDate,
+    val firstMean: Double?,
+    val lastMean: Double?,
+    val allMean: Double,
+    val max: Pair<LocalDate, Double>,
+    val min: Pair<LocalDate, Double>,
+    val days: Int,
+    val months: List<Bucket>,
+)
+
+fun longTerm(repo: app.monivie.data.Repo, m: Metric, period: Period, day: LocalDate, current: Double?): LongTerm? {
+    val all = repo.series(m, LocalDate.of(1990, 1, 1), day).toSortedMap()
+    if (all.size < 2) return null
+    val first = all.firstKey()
+    // Même période, 1 à 5 ans plus tôt, tant qu'il y a des données
+    val years = (1..5).map { k -> k to Stats.stats(repo, m, period.range(day.minusYears(k.toLong()))).mean }.filter { it.second != null }
+    fun meanBetween(a: LocalDate, b: LocalDate) = all.subMap(a, b.plusDays(1)).values.takeIf { it.isNotEmpty() }?.average()
+    val byMonth = all.entries.groupBy { java.time.YearMonth.from(it.key) }
+    var ym = java.time.YearMonth.from(first)
+    val months = mutableListOf<Bucket>()
+    val end = java.time.YearMonth.from(day)
+    while (!ym.isAfter(end)) {
+        val v = byMonth[ym]?.map { it.value }?.average()
+        val label = if (ym.monthValue == 1 || months.isEmpty()) ym.year.toString() else ""
+        months += Bucket(label, ym.atDay(1), v)
+        ym = ym.plusMonths(1)
+    }
+    val mx = all.entries.maxBy { it.value }; val mn = all.entries.minBy { it.value }
+    return LongTerm(
+        yearsAgo = years,
+        firstDay = first,
+        firstMean = meanBetween(first, first.plusDays(29)),
+        lastMean = current ?: meanBetween(day.minusDays(29), day),
+        allMean = all.values.average(),
+        max = mx.key to mx.value, min = mn.key to mn.value,
+        days = all.size,
+        months = months,
+    )
+}
 
 /** Systolique et diastolique s'affichent ensemble. */
 private fun Metric.pair(): Metric? = when (this) {
@@ -93,6 +137,7 @@ fun MonivieApp.detailModel(m: Metric, period: Period, day: LocalDate): DetailMod
         pairedSamples = paired,
         sources = repo.sources(m, range.start, range.endInclusive),
         secondMean = other?.let { repo.series(it, range.start, range.endInclusive).values.takeIf { v -> v.isNotEmpty() }?.average() },
+        long = longTerm(repo, m, period, day, PeriodStats.of(series.values).mean),
     )
 }
 
@@ -182,11 +227,12 @@ fun MetricScreen(route: Route.Detail, padding: PaddingValues) {
                 Spacer(Modifier.height(6.dp))
                 val prevName = when (period) { Period.DAY -> "Veille"; Period.WEEK -> "Semaine précédente"; Period.MONTH -> "Mois précédent"; Period.YEAR -> "Année précédente" }
                 CompareRow(m, prevName, d.stats.mean, d.previous.mean)
-                if (period != Period.YEAR) CompareRow(m, "Même période l'an dernier", d.stats.mean, d.lastYear.mean)
-                CompareRow(m, "Moyenne des 30 jours précédents", d.stats.mean, d.mean30)
-                CompareRow(m, "Moyenne des 12 derniers mois", d.stats.mean, d.mean365)
+                if (period != Period.YEAR && d.lastYear.mean != null) CompareRow(m, "Même période l'an dernier", d.stats.mean, d.lastYear.mean)
+                if (d.mean30 != null) CompareRow(m, "Moyenne des 30 jours précédents", d.stats.mean, d.mean30)
+                if (d.mean365 != null) CompareRow(m, "Moyenne des 12 derniers mois", d.stats.mean, d.mean365)
             }
         }
+        d.long?.let { lt -> item { LongTermCard(m, lt, period, color) } }
         if (m.info.isNotBlank()) item {
             MvCard {
                 Text("À savoir", style = MaterialTheme.typography.titleMedium, color = c.text)
@@ -276,5 +322,37 @@ private fun CompareRow(m: Metric, name: String, now: Double?, before: Double?) {
                 Stats.deltaPct(now, before)?.let { Text(Fmt.signedPct(it), style = MaterialTheme.typography.bodySmall, color = c.textSecondary) }
             }
         } else Text("—", color = c.textSecondary)
+    }
+}
+
+@Composable
+private fun LongTermCard(m: Metric, lt: LongTerm, period: Period, color: androidx.compose.ui.graphics.Color) {
+    val c = Palette.colors
+    var sel by remember(lt) { mutableStateOf<Int?>(null) }
+    val nav = LocalNav.current
+    MvCard {
+        Text("Sur le long terme", style = MaterialTheme.typography.titleMedium, color = c.text)
+        Text("${lt.days} jours mesurés depuis ${Fmt.month(lt.firstDay)}" + if (m.kind == Kind.TOTAL) " · moyenne par jour, mois par mois" else " · moyenne mois par mois",
+            style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+        Spacer(Modifier.height(10.dp))
+        PeriodChart(m, lt.months, color, Modifier.fillMaxWidth().height(170.dp), selected = sel, onSelect = { sel = it })
+        sel?.let { i -> lt.months.getOrNull(i)?.let { b ->
+            Text(Fmt.month(b.start).replaceFirstChar { it.uppercase() } + " : " + Fmt.value(m, b.value),
+                style = MaterialTheme.typography.bodyMedium, color = c.text, modifier = Modifier.padding(top = 4.dp))
+        } }
+        Spacer(Modifier.height(8.dp))
+        val same = when (period) { Period.DAY -> "même jour"; Period.WEEK -> "même semaine"; Period.MONTH -> "même mois"; Period.YEAR -> "année" }
+        lt.yearsAgo.filter { (k, _) -> !(k == 1 && period != Period.YEAR) }.forEach { (k, v) ->
+            CompareRow(m, if (k == 1) "Il y a 1 an ($same)" else "Il y a $k ans ($same)", lt.lastMean, v)
+        }
+        CompareRow(m, "Au début (${Fmt.month(lt.firstDay)}, 30 premiers jours)", lt.lastMean, lt.firstMean)
+        CompareRow(m, "Moyenne depuis le début", lt.lastMean, lt.allMean)
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MetricTile("Plus haut", Fmt.value(m, lt.max.second), Modifier.weight(1f), note = Fmt.dayYear(lt.max.first),
+                onClick = { nav.openMetric(m, Period.MONTH, lt.max.first) })
+            MetricTile("Plus bas", Fmt.value(m, lt.min.second), Modifier.weight(1f), note = Fmt.dayYear(lt.min.first),
+                onClick = { nav.openMetric(m, Period.MONTH, lt.min.first) })
+        }
     }
 }
