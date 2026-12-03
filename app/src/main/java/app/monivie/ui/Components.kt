@@ -112,7 +112,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 
 /** Anneau de score sur 100. */
 @Composable
-fun ScoreRing(value: Int?, label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun ScoreRing(value: Int?, label: String, color: Color, modifier: Modifier = Modifier, hint: String? = null, onClick: () -> Unit) {
     val c = Palette.colors
     val target = (value ?: 0) / 100f
     val sweep by animateFloatAsState(target, tween(700), label = "ring")
@@ -130,6 +130,9 @@ fun ScoreRing(value: Int?, label: String, color: Color, modifier: Modifier = Mod
         }
         Spacer(Modifier.height(6.dp))
         Text(label, style = MaterialTheme.typography.labelLarge, color = c.text)
+        // Score impossible : on dit ce qui manque, sur deux lignes au plus
+        if (value == null && hint != null) Text(hint, style = MaterialTheme.typography.labelSmall, color = c.textSecondary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2, modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
 

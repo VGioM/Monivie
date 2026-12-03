@@ -22,7 +22,10 @@ object Scores {
             return Score(withings.roundToInt().coerceIn(0, 100), sleepWord(withings), "Score calculé par Withings.")
         }
         val total = src.series(Metric.SLEEP_TOTAL, day, day)[day]
-            ?: return Score(null, "Pas de nuit", "Aucune nuit enregistrée pour ce jour.")
+            ?: return Score(null, "Pas de nuit enregistrée",
+                "Le sommeil se mesure avec un appareil qui suit vos nuits : une montre (Withings ScanWatch…) ou le Sleep Analyzer " +
+                "sous le matelas. Une balance ne le mesure pas. Dès qu'un tel appareil est relié (Withings ou Health Connect), " +
+                "vos nuits et ce score apparaissent ici tout seuls.")
         val deep = src.series(Metric.SLEEP_DEEP, day, day)[day]
         val rem = src.series(Metric.SLEEP_REM, day, day)[day]
         val eff = src.series(Metric.SLEEP_EFFICIENCY, day, day)[day]
@@ -79,8 +82,10 @@ object Scores {
         val restMetric = if (src.series(Metric.HR_RESTING, day, day)[day] != null) Metric.HR_RESTING else Metric.SLEEP_HR
         z(restMetric, -1, 0.3, "FC repos")
         if (weights == 0.0) {
-            return Score(null, "Pas assez de données",
-                "Il faut la VFC ou la fréquence cardiaque au repos de ce jour et d'au moins 4 jours précédents (montre ou Sleep Analyzer).")
+            return Score(null, "Pas encore disponible",
+                "La récupération se calcule avec votre variabilité cardiaque (VFC) et votre fréquence cardiaque au repos, mesurées " +
+                "la nuit par une montre ou le Sleep Analyzer. Une balance ne les mesure pas. Avec un tel appareil, le score " +
+                "apparaît après 4 nuits (il compare chaque nuit à vos habitudes).")
         }
         val sleep = sleep(src, day).value
         if (sleep != null) {

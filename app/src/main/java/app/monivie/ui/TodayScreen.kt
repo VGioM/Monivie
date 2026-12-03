@@ -171,9 +171,9 @@ fun TodayScreen(padding: PaddingValues) {
                     item {
                         MvCard {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                ScoreRing(m.scores.first.value, "Récupération", c.good, Modifier.weight(1f)) { explain = "Récupération" to m.scores.first }
-                                ScoreRing(m.scores.second.value, "Sommeil", c.category(Category.SLEEP), Modifier.weight(1f)) { explain = "Sommeil" to m.scores.second }
-                                ScoreRing(m.scores.third.value, "Effort", c.category(Category.VITALS), Modifier.weight(1f)) { explain = "Effort" to m.scores.third }
+                                ScoreRing(m.scores.first.value, "Récupération", c.good, Modifier.weight(1f), hint = "Montre ou Sleep Analyzer") { explain = "Récupération" to m.scores.first }
+                                ScoreRing(m.scores.second.value, "Sommeil", c.category(Category.SLEEP), Modifier.weight(1f), hint = "Montre ou Sleep Analyzer") { explain = "Sommeil" to m.scores.second }
+                                ScoreRing(m.scores.third.value, "Effort", c.category(Category.VITALS), Modifier.weight(1f), hint = "Aucun pas ce jour") { explain = "Effort" to m.scores.third }
                             }
                         }
                     }
@@ -238,7 +238,7 @@ fun TodayScreen(padding: PaddingValues) {
                 Text(score.detail, style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
                 score.parts.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium, color = c.text, modifier = Modifier.padding(top = 4.dp)) }
                 Spacer(Modifier.height(12.dp))
-                Text(
+                if (score.value != null) Text(
                     when (title) {
                         "Récupération" -> "La récupération compare votre variabilité cardiaque (VFC) et votre fréquence cardiaque au repos à vos 30 derniers jours, et tient compte de la nuit. Une VFC plus haute et un pouls plus bas que d'habitude donnent un meilleur score."
                         "Sommeil" -> "Le score de sommeil vient de Withings quand l'appareil le donne. Sinon, il combine la durée (objectif 8 h), la part de sommeil profond et paradoxal, et l'efficacité."
