@@ -99,7 +99,10 @@ class AppleImportTest {
         assertEquals(0.5, v(Metric.HYDRATION)!!, 1e-6)
         assertEquals(126.0, v(Metric.SYSTOLIC)!!, 1e-6)
         assertEquals(81.0, v(Metric.DIASTOLIC)!!, 1e-6)
-        assertEquals(32.0, v(Metric.EXERCISE_MIN)!!, 1e-6)
+        // Séance de course : dans la liste des séances (les minutes de sport en sont déduites)
+        val run = db.workouts(0, Long.MAX_VALUE).single()
+        assertEquals(app.monivie.data.Sport.RUNNING, run.sport)
+        assertEquals(32.0, run.minutes, 1e-6)
         // Nuit : 60 + 240 min léger, 90 profond, 60 paradoxal, 10 éveil
         assertEquals(450.0, v(Metric.SLEEP_TOTAL)!!, 1e-6)
         assertEquals(90.0, v(Metric.SLEEP_DEEP)!!, 1e-6)

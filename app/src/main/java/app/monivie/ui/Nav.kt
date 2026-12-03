@@ -15,7 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-enum class Tab(val label: String) { TODAY("Aujourd'hui"), TRENDS("Tendances"), REPORT("Rapport"), SETTINGS("Réglages") }
+enum class Tab(val label: String) { TODAY("Aujourd'hui"), TRENDS("Tendances"), SPORT("Sport"), REPORT("Rapport"), SETTINGS("Réglages") }
 
 enum class Page(val title: String) {
     PROFILE("Profil"),

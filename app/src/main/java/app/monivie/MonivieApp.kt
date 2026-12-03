@@ -35,7 +35,7 @@ class MonivieApp : Application() {
         withings = Withings(prefs, db, Http.client)
         repo = Repo(prefs, db, hc, withings, scope)
         report = Report(this, repo, prefs)
-        appleImport = app.monivie.data.AppleHealthImport(this, db, prefs)
+        appleImport = app.monivie.data.AppleHealthImport(this, db, prefs) { repo.computeDerived(); repo.changed() }
         updater = Updater(this)
         scope.launch { if (prefs.autoCheckUpdates) updater.check() }
     }

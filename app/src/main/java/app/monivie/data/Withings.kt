@@ -142,6 +142,22 @@ class Withings(
         } catch (t: Throwable) {
             ok = false; Log.w(TAG, "sommeil/activité Withings", t); errors += "Sommeil et activité : ${t.message}"
         }
+        // Séances de sport (montre, ou ajoutées dans l'appli Withings)
+        try {
+            val list = mutableListOf<Workout>()
+            var from = start
+            while (!from.isAfter(end)) {
+                val to = minOf(from.plusDays(179), end)
+                list += fetchWorkouts(from, to)
+                from = to.plusDays(1)
+            }
+            db.deleteWorkouts(Sources.WITHINGS, start.atStartOfDay(z).toInstant().toEpochMilli(), end.plusDays(1).atStartOfDay(z).toInstant().toEpochMilli())
+            db.putWorkouts(list)
+        } catch (e: AuthException) {
+            ok = false; errors += e.message ?: "Connexion Withings refusée"
+        } catch (t: Throwable) {
+            Log.w(TAG, "séances Withings", t); errors += "Séances : ${t.message}"
+        }
         if (ok) prefs.withingsSyncedUntil = end
         errors
     }
@@ -208,6 +224,25 @@ class Withings(
             offset = if (more) body.optInt("offset", 0) else 0
         } while (offset > 0)
         return parseActivity(out)
+    }
+
+    private fun fetchWorkouts(from: LocalDate, to: LocalDate): List<Workout> {
+        val out = JSONArray()
+        var offset = 0
+        do {
+            val params = mutableMapOf(
+                "action" to "getworkouts",
+                "startdateymd" to from.toString(),
+                "enddateymd" to to.toString(),
+                "data_fields" to WORKOUT_FIELDS.joinToString(","),
+            )
+            if (offset > 0) params["offset"] = offset.toString()
+            val body = call("v2/measure", params)
+            body.optJSONArray("series")?.let { s -> for (i in 0 until s.length()) out.put(s.get(i)) }
+            val more = body.opt("more").let { it == true || it == 1 || it == "1" }
+            offset = if (more) body.optInt("offset", 0) else 0
+        } while (offset > 0)
+        return parseWorkouts(out)
     }
 
     /** Déconnexion : oublie les jetons ; [keepData] garde les mesures déjà importées. */
@@ -345,6 +380,38 @@ class Withings(
                 put(Metric.HR_AVG, a.num("hr_average")?.takeIf { it > 0 })
                 put(Metric.HR_MIN, a.num("hr_min")?.takeIf { it > 0 })
                 put(Metric.HR_MAX, a.num("hr_max")?.takeIf { it > 0 })
+            }
+            return out
+        }
+
+        val WORKOUT_FIELDS = listOf("calories", "manual_calories", "distance", "manual_distance", "hr_average", "hr_max", "steps", "elevation")
+
+        /** Catégories de séances Withings → sports de Moni-vie. */
+        private val WORKOUT_CATEGORIES = mapOf(
+            1 to Sport.WALKING, 2 to Sport.RUNNING, 3 to Sport.HIKING, 6 to Sport.CYCLING, 7 to Sport.SWIMMING,
+            12 to Sport.TENNIS, 15 to Sport.BADMINTON, 16 to Sport.STRENGTH, 17 to Sport.STRENGTH, 18 to Sport.ELLIPTICAL,
+            19 to Sport.PILATES, 20 to Sport.BASKETBALL, 21 to Sport.FOOTBALL, 28 to Sport.YOGA, 29 to Sport.DANCING,
+            30 to Sport.BOXING, 33 to Sport.BOXING, 34 to Sport.SKIING, 187 to Sport.ROWING, 195 to Sport.CLIMBING,
+            306 to Sport.WALKING, 307 to Sport.TREADMILL, 308 to Sport.INDOOR_CYCLING,
+        )
+
+        fun parseWorkouts(series: JSONArray): List<Workout> {
+            val out = mutableListOf<Workout>()
+            for (i in 0 until series.length()) {
+                val w = series.optJSONObject(i) ?: continue
+                val start = w.optLong("startdate", 0).takeIf { it > 0 } ?: continue
+                val end = w.optLong("enddate", 0).takeIf { it > start } ?: continue
+                val d = w.optJSONObject("data") ?: JSONObject()
+                out += Workout(
+                    id = "withings:" + (w.optString("id").takeIf { it.isNotBlank() && it != "null" } ?: start.toString()),
+                    source = Sources.WITHINGS,
+                    sport = WORKOUT_CATEGORIES[w.optInt("category")] ?: Sport.OTHER,
+                    start = Instant.ofEpochSecond(start), end = Instant.ofEpochSecond(end),
+                    distanceM = (d.num("distance") ?: d.num("manual_distance"))?.takeIf { it > 0 },
+                    activeKcal = (d.num("calories") ?: d.num("manual_calories"))?.takeIf { it > 0 },
+                    avgHr = d.num("hr_average")?.takeIf { it > 0 },
+                    maxHr = d.num("hr_max")?.takeIf { it > 0 },
+                )
             }
             return out
         }

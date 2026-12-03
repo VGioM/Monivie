@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
@@ -66,8 +67,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = application as MonivieApp
         hcLauncher = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
-            if (granted.isNotEmpty()) {
-                // Nouvelles autorisations : on relit tout l'historique
+            if (granted.any { it.contains(".READ_") }) {
+                // Nouvelles autorisations de lecture : on relit tout l'historique
                 app.prefs.hcSyncedUntil = null
                 app.repo.syncInBackground()
             }
@@ -153,6 +154,7 @@ private fun Root() {
                                 Icon(when (t) {
                                     Tab.TODAY -> Icons.Default.Favorite
                                     Tab.TRENDS -> Icons.AutoMirrored.Filled.ShowChart
+                                    Tab.SPORT -> Icons.AutoMirrored.Filled.DirectionsRun
                                     Tab.REPORT -> Icons.Default.Description
                                     Tab.SETTINGS -> Icons.Default.Settings
                                 }, null)
@@ -176,6 +178,7 @@ private fun Root() {
                     // Onglets : le contenu défile sous la barre d'état sans la chevaucher
                     Tab.TODAY -> Box(Modifier.fillMaxSize().statusBarsPadding()) { TodayScreen(padding) }
                     Tab.TRENDS -> Box(Modifier.fillMaxSize().statusBarsPadding()) { TrendsScreen(padding) }
+                    Tab.SPORT -> Box(Modifier.fillMaxSize().statusBarsPadding()) { app.monivie.ui.SportScreen(padding) }
                     Tab.REPORT -> Box(Modifier.fillMaxSize().statusBarsPadding()) { ReportScreen(padding) }
                     Tab.SETTINGS -> Box(Modifier.fillMaxSize().statusBarsPadding()) { SettingsScreen(padding) }
                     else -> Unit

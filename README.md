@@ -18,12 +18,14 @@
 - **Plus de 60 mesures** : sommeil, fréquence cardiaque, VFC, tension, SpO₂, température, respiration, poids, masse grasse/musculaire/osseuse, hydratation, VO₂ max, pas, distance, calories, étages, exercice, apport calorique et macronutriments, glycémie…
 - **Tendances et comparaisons** : jour, semaine, mois, année ; période précédente, même période l'an dernier, 30 derniers jours, 12 derniers mois.
 - **Rapport pour le médecin** (PDF) : synthèse par catégorie avec évolution, tension classée selon les seuils de la Société européenne d'hypertension (mesure à domicile 135/85), tableau des mesures, sommeil et index d'apnées, courbes, vos notes. **Export CSV** de toutes les données.
+- **Sport** : vos séances (course, vélo, natation, musculation…) venues de Health Connect, de Withings ou de l'export Apple Santé, sans doublon, avec bilan par semaine, mois ou année. Les calories brûlées sont celles de l'appareil quand il les mesure ; sinon Moni-vie les calcule d'après votre fréquence cardiaque (équation de Keytel), votre vitesse (équations de l'ACSM) ou le type d'activité (tables MET), et dit toujours comment. Une séance peut être ajoutée à la main et enregistrée aussi dans Health Connect.
 - **Saisie manuelle** : tension, poids, glycémie, température, SpO₂… avec contrôle des valeurs.
 - **Thème clair et sombre.**
 
 <img src="docs/screenshots/5-rapport.png" width="200" alt="Préparation du rapport" />
 <img src="docs/screenshots/9-rapport-pdf.png" width="283" alt="Rapport PDF pour le médecin" />
 <img src="docs/screenshots/8-sombre.png" width="200" alt="Thème sombre" />
+<img src="docs/screenshots/10-sport.png" width="200" alt="Séances de sport" />
 
 ## D'où viennent les données
 

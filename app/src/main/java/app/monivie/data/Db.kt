@@ -11,9 +11,10 @@ import java.time.ZoneId
 /**
  * Base locale (sur le téléphone uniquement) :
  * - `daily` : une valeur par mesure, jour et source ;
- * - `samples` : les mesures ponctuelles horodatées (pesées, tensions…), pour le détail et le rapport.
+ * - `samples` : les mesures ponctuelles horodatées (pesées, tensions…), pour le détail et le rapport ;
+ * - `workouts` : les séances de sport.
  */
-class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(context, name, null, 1) {
+class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(context, name, null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -26,9 +27,56 @@ class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(cont
         )
         db.execSQL("CREATE INDEX samples_time ON samples (time)")
         db.execSQL("CREATE INDEX daily_day ON daily (day)")
+        createWorkouts(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    private fun createWorkouts(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS workouts (id TEXT PRIMARY KEY, source TEXT NOT NULL, sport TEXT NOT NULL, " +
+                "start INTEGER NOT NULL, end_time INTEGER NOT NULL, distance REAL, kcal REAL, avg_hr REAL, max_hr REAL, title TEXT)"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS workouts_start ON workouts (start)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createWorkouts(db)
+    }
+
+    // ------------------------------------------------------------------ Séances
+
+    fun putWorkouts(list: List<Workout>) {
+        if (list.isEmpty()) return
+        writableDatabase.transaction {
+            for (w in list) insertWithOnConflict("workouts", null, ContentValues().apply {
+                put("id", w.id); put("source", w.source); put("sport", w.sport.key)
+                put("start", w.start.toEpochMilli()); put("end_time", w.end.toEpochMilli())
+                put("distance", w.distanceM); put("kcal", w.activeKcal); put("avg_hr", w.avgHr); put("max_hr", w.maxHr); put("title", w.title)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    /** Séances commencées entre [fromMs] et [toMs] (exclu), toutes sources. */
+    fun workouts(fromMs: Long, toMs: Long): List<Workout> {
+        val out = mutableListOf<Workout>()
+        readableDatabase.rawQuery(
+            "SELECT id, source, sport, start, end_time, distance, kcal, avg_hr, max_hr, title FROM workouts WHERE start >= ? AND start < ? ORDER BY start DESC",
+            arrayOf(fromMs.toString(), toMs.toString())
+        ).use { c ->
+            fun d(i: Int) = if (c.isNull(i)) null else c.getDouble(i)
+            while (c.moveToNext()) out += Workout(
+                c.getString(0), c.getString(1), Sport.of(c.getString(2)), Instant.ofEpochMilli(c.getLong(3)), Instant.ofEpochMilli(c.getLong(4)),
+                d(5), d(6), d(7), d(8), if (c.isNull(9)) null else c.getString(9),
+            )
+        }
+        return out
+    }
+
+    fun deleteWorkouts(sourcePrefix: String, fromMs: Long = Long.MIN_VALUE, toMs: Long = Long.MAX_VALUE) {
+        writableDatabase.delete("workouts", "(source = ? OR source LIKE ?) AND start >= ? AND start < ?",
+            arrayOf(sourcePrefix, "$sourcePrefix:%", fromMs.toString(), toMs.toString()))
+    }
+
+    fun deleteWorkout(id: String) { writableDatabase.delete("workouts", "id = ?", arrayOf(id)) }
 
     data class Daily(val metric: Metric, val day: LocalDate, val source: String, val value: Double)
 
@@ -77,6 +125,7 @@ class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(cont
         writableDatabase.transaction {
             delete("daily", "source = ? OR source LIKE ?", arrayOf(sourcePrefix, "$sourcePrefix:%"))
             delete("samples", "source = ? OR source LIKE ?", arrayOf(sourcePrefix, "$sourcePrefix:%"))
+            delete("workouts", "source = ? OR source LIKE ?", arrayOf(sourcePrefix, "$sourcePrefix:%"))
         }
     }
 
@@ -84,6 +133,7 @@ class Db(context: Context, name: String? = "monivie.db") : SQLiteOpenHelper(cont
         writableDatabase.transaction {
             delete("daily", null, null)
             delete("samples", null, null)
+            delete("workouts", null, null)
         }
     }
 

@@ -82,6 +82,7 @@ enum class TodaySection(val key: String, val title: String, val category: Catego
     HEART("heart", "Cœur et circulation", Category.HEART),
     BODY("body", "Composition corporelle", Category.BODY),
     ACTIVITY("activity", "Activité", Category.ACTIVITY),
+    SPORT("sport", "Séances de sport", null),
     VITALS("vitals", "Respiration et température", Category.VITALS),
     NUTRITION("nutrition", "Nutrition et glycémie", Category.NUTRITION);
 
@@ -105,6 +106,7 @@ data class TodayModel(
     val energy: app.monivie.data.Energy.Day,
     /** Blocs à afficher, dans l'ordre choisi. */
     val sections: List<TodaySection>,
+    val workouts: List<WorkoutRow> = emptyList(),
 )
 
 fun MonivieApp.todayModel(day: LocalDate): TodayModel {
@@ -122,6 +124,7 @@ fun MonivieApp.todayModel(day: LocalDate): TodayModel {
         anyData = have.isNotEmpty(),
         energy = repo.energy(day),
         sections = TodaySection.ordered(prefs.todayOrder).filter { it.key !in prefs.todayHidden },
+        workouts = repo.workouts(day, day).map { WorkoutRow(it, repo.workoutEnergy(it)) },
     )
 }
 
@@ -219,6 +222,12 @@ fun TodayScreen(padding: PaddingValues) {
                     }
                     TodaySection.ENERGY -> if (m.energy.let { e -> e.eaten != null || e.burned != null || e.need != null || e.profileMissing }) item(key = "energy") {
                         EnergyCard(m.energy, today = day == today, onInfo = { energyInfo = true }, onProfile = { nav.push(Route.Sub(Page.PROFILE)) })
+                    }
+                    TodaySection.SPORT -> if (m.workouts.isNotEmpty()) item(key = "sport") {
+                        MvCard(onClick = { nav.tab = Tab.SPORT }) {
+                            CardHeader(Category.ACTIVITY, "Séances de sport", trailing = "${Fmt.num(m.workouts.sumOf { it.energy.activeKcal }, 0)} kcal")
+                            m.workouts.forEach { r -> WorkoutLine(r) { nav.tab = Tab.SPORT } }
+                        }
                     }
                     else -> {
                         val cat = sec.category ?: continue

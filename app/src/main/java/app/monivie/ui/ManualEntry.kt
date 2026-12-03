@@ -158,3 +158,33 @@ fun ManualEntrySheet(initial: Metric?, onDismiss: () -> Unit) {
         )
     }
 }
+
+/** Choix d'une date (jamais dans le futur). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DatePickDialog(date: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
+    val state = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                state.selectedDateMillis?.let { onPick(minOf(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate(), LocalDate.now())) }
+                onDismiss()
+            }) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+    ) { DatePicker(state) }
+}
+
+/** Choix d'une heure (24 h). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimePickDialog(time: LocalTime, onPick: (LocalTime) -> Unit, onDismiss: () -> Unit) {
+    val state = rememberTimePickerState(time.hour, time.minute, is24Hour = true)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = { onPick(LocalTime.of(state.hour, state.minute)); onDismiss() }) { Text("OK") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+        text = { TimePicker(state) },
+    )
+}

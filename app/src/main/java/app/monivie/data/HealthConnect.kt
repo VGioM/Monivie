@@ -101,6 +101,34 @@ class HealthConnect(private val context: Context) {
 
     private fun permissionOf(type: KClass<out Record>) = HealthPermission.getReadPermission(type)
 
+    /** Autorisations d'écriture d'une séance (demandées seulement si l'on choisit d'écrire dans Health Connect). */
+    val workoutWritePermissions = setOf(
+        HealthPermission.getWritePermission(ExerciseSessionRecord::class),
+        HealthPermission.getWritePermission(DistanceRecord::class),
+        HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class),
+    )
+
+    /** Écrit une séance saisie dans Moni-vie (identifiée par son id pour pouvoir l'effacer ensuite). */
+    suspend fun writeWorkout(w: Workout, zone: ZoneId) {
+        val c = client ?: error("Health Connect indisponible")
+        val so = zone.rules.getOffset(w.start); val eo = zone.rules.getOffset(w.end)
+        fun meta(suffix: String) = androidx.health.connect.client.records.metadata.Metadata.manualEntry(clientRecordId = w.id + suffix)
+        val records = mutableListOf<Record>(
+            ExerciseSessionRecord(startTime = w.start, startZoneOffset = so, endTime = w.end, endZoneOffset = eo,
+                exerciseType = typeOf(w.sport), title = w.title, metadata = meta(""))
+        )
+        w.distanceM?.let { records += DistanceRecord(w.start, so, w.end, eo, androidx.health.connect.client.units.Length.meters(it), meta(":d")) }
+        w.activeKcal?.let { records += ActiveCaloriesBurnedRecord(w.start, so, w.end, eo, androidx.health.connect.client.units.Energy.kilocalories(it), meta(":k")) }
+        c.insertRecords(records)
+    }
+
+    suspend fun deleteWorkout(id: String) {
+        val c = client ?: return
+        runCatching { c.deleteRecords(ExerciseSessionRecord::class, emptyList(), listOf(id)) }
+        runCatching { c.deleteRecords(DistanceRecord::class, emptyList(), listOf("$id:d")) }
+        runCatching { c.deleteRecords(ActiveCaloriesBurnedRecord::class, emptyList(), listOf("$id:k")) }
+    }
+
     /** Jeton de suivi des changements (ajouts, modifications, suppressions) pour les types autorisés. */
     suspend fun changesToken(): String? {
         val c = client ?: return null
@@ -184,7 +212,8 @@ class HealthConnect(private val context: Context) {
 
     // ------------------------------------------------------------------ Lecture
 
-    data class Result(val daily: List<Db.Daily>, val samples: List<Sample>, val heightCm: Double?, val errors: List<String>)
+    data class Result(val daily: List<Db.Daily>, val samples: List<Sample>, val heightCm: Double?, val errors: List<String>,
+                      val workouts: List<Workout> = emptyList())
 
     /**
      * Lit les jours [from]..[to]. Les mesures ponctuelles sont gardées telles quelles ; les cumuls
@@ -249,7 +278,10 @@ class HealthConnect(private val context: Context) {
         // Cumuls journaliers, dédoublonnés par Health Connect
         aggregateDaily(c, granted, from, to, zone, errors, daily)
 
-        return Result(daily, samples, height, errors)
+        val workouts = try { readWorkouts(c, granted, start, end) } catch (t: Throwable) {
+            Log.w(TAG, "séances", t); errors += "Séances : ${t.message ?: t.javaClass.simpleName}"; emptyList()
+        }
+        return Result(daily, samples, height, errors, workouts)
     }
 
     private suspend fun aggregateDaily(
@@ -263,7 +295,6 @@ class HealthConnect(private val context: Context) {
             Agg(DistanceRecord::class, DistanceRecord.DISTANCE_TOTAL, Metric.DISTANCE) { (it as androidx.health.connect.client.units.Length).inMeters },
             Agg(ActiveCaloriesBurnedRecord::class, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, Metric.ACTIVE_KCAL) { (it as androidx.health.connect.client.units.Energy).inKilocalories },
             Agg(FloorsClimbedRecord::class, FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL, Metric.FLOORS) { (it as Double) },
-            Agg(ExerciseSessionRecord::class, ExerciseSessionRecord.EXERCISE_DURATION_TOTAL, Metric.EXERCISE_MIN) { (it as Duration).seconds / 60.0 },
             Agg(HeartRateRecord::class, HeartRateRecord.BPM_AVG, Metric.HR_AVG) { (it as Long).toDouble() },
             Agg(HeartRateRecord::class, HeartRateRecord.BPM_MIN, Metric.HR_MIN) { (it as Long).toDouble() },
             Agg(HeartRateRecord::class, HeartRateRecord.BPM_MAX, Metric.HR_MAX) { (it as Long).toDouble() },
@@ -338,7 +369,6 @@ class HealthConnect(private val context: Context) {
         fallback(DistanceRecord::class, Metric.DISTANCE, { it.startTime }) { it.distance.inMeters }
         fallback(ActiveCaloriesBurnedRecord::class, Metric.ACTIVE_KCAL, { it.startTime }) { it.energy.inKilocalories }
         fallback(FloorsClimbedRecord::class, Metric.FLOORS, { it.startTime }) { it.floors }
-        fallback(ExerciseSessionRecord::class, Metric.EXERCISE_MIN, { it.startTime }) { Duration.between(it.startTime, it.endTime).seconds / 60.0 }
         fallback(HydrationRecord::class, Metric.HYDRATION, { it.startTime }) { it.volume.inLiters }
         fallback(NutritionRecord::class, Metric.ENERGY_IN, { it.startTime }) { it.energy?.inKilocalories ?: 0.0 }
         fallback(NutritionRecord::class, Metric.PROTEIN, { it.startTime }) { it.protein?.inGrams ?: 0.0 }
@@ -353,12 +383,37 @@ class HealthConnect(private val context: Context) {
         fallback(TotalCaloriesBurnedRecord::class, Metric.TOTAL_KCAL, { it.startTime }, force = true) { it.energy.inKilocalories }
     }
 
-    private suspend fun <T : Record> readAll(c: HealthConnectClient, type: KClass<T>, start: Instant, end: Instant): List<T> {
+    /**
+     * Séances de sport des autres applis (pas celles saisies dans Moni-vie), avec la distance
+     * et les calories de la même appli, et le pouls pendant la séance (quelle que soit la source).
+     */
+    private suspend fun readWorkouts(c: HealthConnectClient, granted: Set<String>, start: Instant, end: Instant): List<Workout> {
+        if (permissionOf(ExerciseSessionRecord::class) !in granted) return emptyList()
+        // Les séances saisies dans Moni-vie (id « manuel:… ») sont déjà dans sa base : pas de doublon
+        return readAll(c, ExerciseSessionRecord::class, start, end).filter { it.metadata.clientRecordId?.startsWith("manuel:") != true }.map { s ->
+            val origin = setOf(s.metadata.dataOrigin)
+            suspend fun <T : Record> inSession(type: KClass<T>, sameApp: Boolean): List<T> =
+                if (permissionOf(type) !in granted) emptyList()
+                else runCatching { readAll(c, type, s.startTime, s.endTime, if (sameApp) origin else emptySet()) }.getOrDefault(emptyList())
+            val dist = inSession(DistanceRecord::class, true).sumOf { it.distance.inMeters }.takeIf { it > 0 }
+            val kcal = inSession(ActiveCaloriesBurnedRecord::class, true).sumOf { it.energy.inKilocalories }.takeIf { it > 0 }
+            val bpm = inSession(HeartRateRecord::class, false).flatMap { r -> r.samples.filter { it.time >= s.startTime && it.time <= s.endTime } }.map { it.beatsPerMinute.toDouble() }
+            Workout(
+                id = "hc:" + s.metadata.id, source = Sources.HEALTH_CONNECT + ":" + s.metadata.dataOrigin.packageName,
+                sport = sportOf(s.exerciseType), start = s.startTime, end = s.endTime,
+                distanceM = dist, activeKcal = kcal, avgHr = bpm.takeIf { it.isNotEmpty() }?.average(), maxHr = bpm.maxOrNull(),
+                title = s.title?.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+
+    private suspend fun <T : Record> readAll(c: HealthConnectClient, type: KClass<T>, start: Instant, end: Instant,
+                                             origins: Set<androidx.health.connect.client.records.metadata.DataOrigin> = emptySet()): List<T> {
         val out = mutableListOf<T>()
         var token: String? = null
         do {
             val resp = c.readRecords(
-                ReadRecordsRequest(type, TimeRangeFilter.between(start, end), pageSize = 5000, pageToken = token)
+                ReadRecordsRequest(type, TimeRangeFilter.between(start, end), dataOriginFilter = origins, pageSize = 5000, pageToken = token)
             )
             out += resp.records
             token = resp.pageToken
@@ -451,6 +506,28 @@ class HealthConnect(private val context: Context) {
     companion object {
         private const val TAG = "Monivie"
         const val WITHINGS_PACKAGE = "com.withings.wiscale2"
+
+        /** Type de séance Health Connect → sport de Moni-vie (et inversement pour l'écriture). */
+        private val SPORT_TYPES: Map<Int, Sport> = with(ExerciseSessionRecord) {
+            mapOf(
+                EXERCISE_TYPE_RUNNING to Sport.RUNNING, EXERCISE_TYPE_RUNNING_TREADMILL to Sport.TREADMILL,
+                EXERCISE_TYPE_WALKING to Sport.WALKING, EXERCISE_TYPE_HIKING to Sport.HIKING,
+                EXERCISE_TYPE_BIKING to Sport.CYCLING, EXERCISE_TYPE_BIKING_STATIONARY to Sport.INDOOR_CYCLING,
+                EXERCISE_TYPE_SWIMMING_POOL to Sport.SWIMMING, EXERCISE_TYPE_SWIMMING_OPEN_WATER to Sport.SWIMMING,
+                EXERCISE_TYPE_STRENGTH_TRAINING to Sport.STRENGTH, EXERCISE_TYPE_WEIGHTLIFTING to Sport.STRENGTH,
+                EXERCISE_TYPE_CALISTHENICS to Sport.STRENGTH,
+                EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING to Sport.HIIT, EXERCISE_TYPE_YOGA to Sport.YOGA,
+                EXERCISE_TYPE_PILATES to Sport.PILATES, EXERCISE_TYPE_ELLIPTICAL to Sport.ELLIPTICAL,
+                EXERCISE_TYPE_ROWING to Sport.ROWING, EXERCISE_TYPE_ROWING_MACHINE to Sport.ROWING,
+                EXERCISE_TYPE_SOCCER to Sport.FOOTBALL, EXERCISE_TYPE_BASKETBALL to Sport.BASKETBALL,
+                EXERCISE_TYPE_TENNIS to Sport.TENNIS, EXERCISE_TYPE_BADMINTON to Sport.BADMINTON,
+                EXERCISE_TYPE_ROCK_CLIMBING to Sport.CLIMBING, EXERCISE_TYPE_BOXING to Sport.BOXING,
+                EXERCISE_TYPE_MARTIAL_ARTS to Sport.BOXING, EXERCISE_TYPE_DANCING to Sport.DANCING,
+                EXERCISE_TYPE_SKIING to Sport.SKIING,
+            )
+        }
+        fun sportOf(type: Int): Sport = SPORT_TYPES[type] ?: Sport.OTHER
+        fun typeOf(sport: Sport): Int = SPORT_TYPES.entries.firstOrNull { it.value == sport }?.key ?: ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
         // Actions de l'écran système de Health Connect (Android 14+)
         const val ACTION_HOME_SETTINGS = "android.health.connect.action.HEALTH_HOME_SETTINGS"
         const val ACTION_MANAGE_DATA = "android.health.connect.action.MANAGE_HEALTH_DATA"

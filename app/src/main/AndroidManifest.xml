@@ -35,6 +35,10 @@
     <uses-permission android:name="android.permission.health.READ_NUTRITION" />
     <!-- Lire l'historique antérieur à l'autorisation (sinon : 30 jours seulement) -->
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
+    <!-- Écriture : seulement les séances saisies dans Moni-vie, si l'on choisit de les partager -->
+    <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
+    <uses-permission android:name="android.permission.health.WRITE_DISTANCE" />
+    <uses-permission android:name="android.permission.health.WRITE_ACTIVE_CALORIES_BURNED" />
 
     <!-- Voir quelles applis utilisent Health Connect (écran « Health Connect ») -->
     <queries>

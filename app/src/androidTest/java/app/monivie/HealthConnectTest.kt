@@ -30,9 +30,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.monivie.data.HealthConnect
 import app.monivie.data.Metric
+import app.monivie.data.Sources
+import app.monivie.data.Sport
+import app.monivie.data.Workout
+import app.monivie.data.WorkoutEnergy
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -187,6 +192,43 @@ class HealthConnectTest {
         repo.syncNow()
         assertEquals(81.3, repo.value(Metric.WEIGHT, old)!!, 1e-6)
         client.deleteRecords(WeightRecord::class, TimeRangeFilter.between(old.atStartOfDay(zone).toInstant(), old.plusDays(1).atStartOfDay(zone).toInstant()))
+        // Séance de course d'une autre appli : distance, pouls pendant la séance, minutes de sport
+        val rs = at(y, 18); val re = at(y, 18, 40)
+        val origin = client.insertRecords(listOf(
+            ExerciseSessionRecord(startTime = rs.toInstant(), startZoneOffset = rs.offset, endTime = re.toInstant(), endZoneOffset = re.offset,
+                exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, title = "Footing", metadata = meta),
+            DistanceRecord(rs.toInstant(), rs.offset, re.toInstant(), re.offset, Length.meters(7200.0), meta),
+            HeartRateRecord(rs.toInstant(), rs.offset, re.toInstant(), re.offset,
+                (0 until 40).map { HeartRateRecord.Sample(rs.toInstant().plusSeconds(it * 60L), 140L + it % 20) }, meta),
+        ))
+        app.prefs.lastSync = 0
+        repo.syncNow()
+        val run = repo.workouts(y, y).single { it.title == "Footing" }
+        assertEquals(Sport.RUNNING, run.sport)
+        assertEquals(40.0, run.minutes, 0.01)
+        assertTrue("distance ${run.distanceM}", run.distanceM!! >= 7200.0)
+        assertTrue("pouls ${run.avgHr}", run.avgHr!! in 140.0..160.0)
+        assertTrue(repo.value(Metric.EXERCISE_MIN, y)!! >= 40.0)
+        // Calories estimées d'après le pouls (pas de calories dans la séance)
+        assertTrue(repo.workoutEnergy(run).method != WorkoutEnergy.Method.MEASURED)
+
+        // Séance saisie dans Moni-vie et écrite dans Health Connect : une seule fois, et effacée des deux côtés
+        val ms = at(y, 7)
+        val manual = Workout("manuel:test-velo", Sources.MANUAL, Sport.CYCLING,
+            ms.toInstant(), ms.toInstant().plusSeconds(3600), 25_000.0, 600.0)
+        assertNull(repo.addWorkout(manual, toHealthConnect = true))
+        val inHc = client.readRecords(androidx.health.connect.client.request.ReadRecordsRequest(ExerciseSessionRecord::class,
+            TimeRangeFilter.between(ms.toInstant(), ms.toInstant().plusSeconds(3600)))).records
+        assertEquals(1, inHc.count { it.metadata.clientRecordId == "manuel:test-velo" })
+        app.prefs.lastSync = 0
+        repo.syncNow()
+        assertEquals(1, repo.workouts(y, y).count { it.sport == Sport.CYCLING })
+        repo.deleteWorkout(repo.workouts(y, y).single { it.sport == Sport.CYCLING })
+        assertTrue(repo.workouts(y, y).none { it.sport == Sport.CYCLING })
+        val left = client.readRecords(androidx.health.connect.client.request.ReadRecordsRequest(ExerciseSessionRecord::class,
+            TimeRangeFilter.between(ms.toInstant(), ms.toInstant().plusSeconds(3600)))).records
+        assertTrue(left.none { it.metadata.clientRecordId == "manuel:test-velo" })
+        client.deleteRecords(ExerciseSessionRecord::class, origin.recordIdsList.take(1), emptyList())
         // Les écrans de Health Connect s'ouvrent
         assertTrue(app.hc.connectedApps().none { it.packageName == ctx.packageName })
     }

@@ -75,6 +75,8 @@ class Repo(
                     db.deleteRange(Sources.HEALTH_CONNECT, from, today, null, zone)
                     db.putSamples(r.samples)
                     db.putDaily(r.daily)
+                    db.deleteWorkouts(Sources.HEALTH_CONNECT, from.atStartOfDay(zone).toInstant().toEpochMilli(), today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+                    db.putWorkouts(r.workouts)
                     r.heightCm?.let { if (!prefs.heightManual && prefs.heightCm <= 0) prefs.heightCm = it }
                     errors += r.errors
                     prefs.hcSyncedUntil = today
@@ -124,6 +126,40 @@ class Repo(
             db.putDaily(weights.map { (day, w) -> Db.Daily(Metric.BMI, day, Sources.COMPUTED, w / ((h / 100) * (h / 100))) })
         }
         computeEnergy(first, today, weights)
+        // Minutes de sport du jour : d'après les séances, toutes sources fusionnées
+        val all = workouts(first, today)
+        db.putDaily(all.groupBy { it.start.atZone(zone).toLocalDate() }.map { (d, l) -> Db.Daily(Metric.EXERCISE_MIN, d, Sources.COMPUTED, l.sumOf { it.minutes }) })
+    }
+
+    // ------------------------------------------------------------------ Sport
+
+    /** Séances du [from] au [to] inclus, une seule fois chacune même si plusieurs sources la donnent. */
+    fun workouts(from: LocalDate, to: LocalDate): List<Workout> =
+        WorkoutMerge.merge(db.workouts(from.atStartOfDay(zone).toInstant().toEpochMilli(), to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()), ::rank)
+
+    /** Calories d'une séance (mesurées, sinon estimées avec le profil et le poids du jour). */
+    fun workoutEnergy(w: Workout): WorkoutEnergy.Result {
+        val day = w.start.atZone(zone).toLocalDate()
+        val weight = latest(Metric.WEIGHT, day)?.second
+        val age = prefs.birthDate?.let { Energy.age(it, day) }
+        val bmr = latest(Metric.BMR, day)?.second
+        return WorkoutEnergy.estimate(w, weight, age, prefs.sex, bmr)
+    }
+
+    /** Séance saisie à la main ; [toHealthConnect] : aussi visible par les autres applis. */
+    suspend fun addWorkout(w: Workout, toHealthConnect: Boolean): String? {
+        db.putWorkouts(listOf(w))
+        var err: String? = null
+        // Health Connect reçoit les calories estimées ; Moni-vie, lui, les recalcule (profil à jour)
+        if (toHealthConnect) err = runCatching { hc.writeWorkout(w.copy(activeKcal = w.activeKcal ?: workoutEnergy(w).activeKcal), zone) }.exceptionOrNull()?.let { "Health Connect : ${it.message}" }
+        computeDerived(); changed()
+        return err
+    }
+
+    suspend fun deleteWorkout(w: Workout) {
+        db.deleteWorkout(w.id)
+        if (w.source == Sources.MANUAL) hc.deleteWorkout(w.id)
+        computeDerived(); changed()
     }
 
     /** Poids du jour, sinon le dernier connu avant (jusqu'à 1 an). */
@@ -299,6 +335,6 @@ class Repo(
         private const val TAG = "Monivie"
         /** Première lecture de Health Connect : jusqu'à 5 ans (si l'historique est autorisé). */
         const val HC_HISTORY_YEARS = 5L
-        const val HC_DATA_VERSION = 2
+        const val HC_DATA_VERSION = 3
     }
 }

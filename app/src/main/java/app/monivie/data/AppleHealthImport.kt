@@ -25,7 +25,9 @@ import java.util.zip.ZipInputStream
  * Le fichier (export.zip ou export.xml, parfois plus d'1 Go) est lu en continu, sans être chargé
  * en mémoire. Un nouvel import remplace le précédent.
  */
-class AppleHealthImport(private val context: Context, private val db: Db, private val prefs: Prefs) {
+class AppleHealthImport(private val context: Context, private val db: Db, private val prefs: Prefs,
+                        /** Après l'import : recalculs (IMC, énergie, minutes de sport) et rafraîchissement. */
+                        private val onImported: () -> Unit = {}) {
 
     sealed interface State {
         data object Idle : State
@@ -63,6 +65,8 @@ class AppleHealthImport(private val context: Context, private val db: Db, privat
             db.deleteSource(Sources.APPLE)
             db.putSamples(result.samples)
             db.putDaily(result.daily)
+            db.putWorkouts(result.workouts)
+            onImported()
             result.heightCm?.let { if (!prefs.heightManual && prefs.heightCm <= 0) prefs.heightCm = it }
             val days = result.daily.map { it.day }.toSet()
             _state.value = State.Done(result.records, days.size, days.minOrNull(), days.maxOrNull())
@@ -71,12 +75,32 @@ class AppleHealthImport(private val context: Context, private val db: Db, privat
         }
     }
 
-    class Parsed(val samples: List<Sample>, val daily: List<Db.Daily>, val heightCm: Double?, val records: Long)
+    class Parsed(val samples: List<Sample>, val daily: List<Db.Daily>, val heightCm: Double?, val records: Long,
+                 val workouts: List<Workout> = emptyList())
 
     companion object {
         private val DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss Z")
 
         /** Mesures ponctuelles gardées telles quelles. */
+        private fun distanceM(v: Double, unit: String?) = when (unit) { "km" -> v * 1000; "mi" -> v * 1609.344; "yd" -> v * 0.9144; else -> v }
+        private fun kcal(v: Double, unit: String?) = when (unit) { "kJ" -> v / 4.184; else -> v }
+
+        private val APPLE_SPORTS = mapOf(
+            "HKWorkoutActivityTypeRunning" to Sport.RUNNING, "HKWorkoutActivityTypeWalking" to Sport.WALKING,
+            "HKWorkoutActivityTypeHiking" to Sport.HIKING, "HKWorkoutActivityTypeCycling" to Sport.CYCLING,
+            "HKWorkoutActivityTypeSwimming" to Sport.SWIMMING,
+            "HKWorkoutActivityTypeTraditionalStrengthTraining" to Sport.STRENGTH, "HKWorkoutActivityTypeFunctionalStrengthTraining" to Sport.STRENGTH,
+            "HKWorkoutActivityTypeHighIntensityIntervalTraining" to Sport.HIIT, "HKWorkoutActivityTypeYoga" to Sport.YOGA,
+            "HKWorkoutActivityTypePilates" to Sport.PILATES, "HKWorkoutActivityTypeElliptical" to Sport.ELLIPTICAL,
+            "HKWorkoutActivityTypeRowing" to Sport.ROWING, "HKWorkoutActivityTypeSoccer" to Sport.FOOTBALL,
+            "HKWorkoutActivityTypeBasketball" to Sport.BASKETBALL, "HKWorkoutActivityTypeTennis" to Sport.TENNIS,
+            "HKWorkoutActivityTypeBadminton" to Sport.BADMINTON, "HKWorkoutActivityTypeClimbing" to Sport.CLIMBING,
+            "HKWorkoutActivityTypeBoxing" to Sport.BOXING, "HKWorkoutActivityTypeMartialArts" to Sport.BOXING,
+            "HKWorkoutActivityTypeKickboxing" to Sport.BOXING, "HKWorkoutActivityTypeDance" to Sport.DANCING,
+            "HKWorkoutActivityTypeSocialDance" to Sport.DANCING, "HKWorkoutActivityTypeCardioDance" to Sport.DANCING,
+            "HKWorkoutActivityTypeDownhillSkiing" to Sport.SKIING, "HKWorkoutActivityTypeCrossCountrySkiing" to Sport.SKIING,
+        )
+
         private val POINT = mapOf(
             "HKQuantityTypeIdentifierBodyMass" to Metric.WEIGHT,
             "HKQuantityTypeIdentifierBodyFatPercentage" to Metric.FAT_RATIO,
@@ -154,7 +178,8 @@ class AppleHealthImport(private val context: Context, private val db: Db, privat
             val basal = HashMap<Pair<LocalDate, String>, Double>()
             // Sommeil : (jour du réveil, appareil) → minutes par phase
             val sleep = HashMap<Pair<LocalDate, String>, DoubleArray>() // profond, paradoxal, léger, indéterminé, éveil, au lit
-            val workouts = HashMap<Pair<LocalDate, String>, Double>()
+            val workoutList = mutableListOf<Workout>()
+            var cur: Workout? = null
             var height: Double? = null
             var count = 0L
 
@@ -163,6 +188,7 @@ class AppleHealthImport(private val context: Context, private val db: Db, privat
             while (true) {
                 val ev = parser.next()
                 if (ev == XmlPullParser.END_DOCUMENT) break
+                if (ev == XmlPullParser.END_TAG && parser.name == "Workout") { cur?.let { workoutList += it }; cur = null; continue }
                 if (ev != XmlPullParser.START_TAG) continue
                 when (parser.name) {
                     "Record" -> {
@@ -211,9 +237,29 @@ class AppleHealthImport(private val context: Context, private val db: Db, privat
                     "Workout" -> {
                         val start = time(parser.getAttributeValue(null, "startDate")) ?: continue
                         val end = time(parser.getAttributeValue(null, "endDate")) ?: continue
-                        val source = parser.getAttributeValue(null, "sourceName") ?: "?"
-                        val k = start.atZoneSameInstant(zone).toLocalDate() to source
-                        workouts[k] = (workouts[k] ?: 0.0) + java.time.Duration.between(start, end).seconds / 60.0
+                        // Anciens exports : distance et énergie en attributs ; récents : <WorkoutStatistics> à l'intérieur
+                        fun attr(n: String) = parser.getAttributeValue(null, n)?.toDoubleOrNull()
+                        cur = Workout(
+                            id = "apple:" + start.toInstant().toEpochMilli(), source = Sources.APPLE,
+                            sport = APPLE_SPORTS[parser.getAttributeValue(null, "workoutActivityType")] ?: Sport.OTHER,
+                            start = start.toInstant(), end = end.toInstant(),
+                            distanceM = attr("totalDistance")?.let { distanceM(it, parser.getAttributeValue(null, "totalDistanceUnit")) },
+                            activeKcal = attr("totalEnergyBurned")?.let { kcal(it, parser.getAttributeValue(null, "totalEnergyBurnedUnit")) },
+                        )
+                    }
+                    "WorkoutStatistics" -> {
+                        val w = cur ?: continue
+                        val type = parser.getAttributeValue(null, "type") ?: continue
+                        val unit = parser.getAttributeValue(null, "unit")
+                        fun attr(n: String) = parser.getAttributeValue(null, n)?.toDoubleOrNull()
+                        cur = when (type) {
+                            "HKQuantityTypeIdentifierActiveEnergyBurned" -> attr("sum")?.let { w.copy(activeKcal = kcal(it, unit)) } ?: w
+                            "HKQuantityTypeIdentifierDistanceWalkingRunning", "HKQuantityTypeIdentifierDistanceCycling",
+                            "HKQuantityTypeIdentifierDistanceSwimming", "HKQuantityTypeIdentifierDistanceDownhillSnowSports" ->
+                                attr("sum")?.let { w.copy(distanceM = distanceM(it, unit)) } ?: w
+                            "HKQuantityTypeIdentifierHeartRate" -> w.copy(avgHr = attr("average") ?: w.avgHr, maxHr = attr("maximum") ?: w.maxHr)
+                            else -> w
+                        }
                     }
                 }
             }
@@ -232,7 +278,6 @@ class AppleHealthImport(private val context: Context, private val db: Db, privat
                 val b = basal[k.second to e.key.third] ?: return@forEach
                 put(Metric.TOTAL_KCAL, k.second, e.value + b)
             }
-            workouts.entries.groupBy { it.key.first }.forEach { (d, l) -> put(Metric.EXERCISE_MIN, d, l.maxOf { it.value }) }
             // Sommeil : l'appareil qui a enregistré le plus de sommeil cette nuit-là
             sleep.entries.groupBy { it.key.first }.forEach { (d, l) ->
                 val best = l.maxBy { it.value[0] + it.value[1] + it.value[2] + it.value[3] }.value
@@ -248,7 +293,7 @@ class AppleHealthImport(private val context: Context, private val db: Db, privat
                 put(Metric.SLEEP_IN_BED, d, inBed)
                 if (inBed > 0 && (best[5] > 0 || best[4] > 0)) put(Metric.SLEEP_EFFICIENCY, d, (asleep / inBed * 100).coerceAtMost(100.0))
             }
-            return Parsed(samples, daily, height, count)
+            return Parsed(samples, daily, height, count, workoutList)
         }
     }
 }
