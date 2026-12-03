@@ -46,6 +46,8 @@ class Repo(
             // Health Connect
             if (prefs.hcEnabled && hc.status() == HealthConnect.Status.AVAILABLE && hc.grantedPermissions().isNotEmpty()) {
                 try {
+                    // 1.0.1 : calories totales et cumuls lus autrement → relecture complète une fois
+                    if (prefs.hcDataVersion < HC_DATA_VERSION) { prefs.hcSyncedUntil = null; prefs.hcDataVersion = HC_DATA_VERSION }
                     val from = prefs.hcSyncedUntil?.minusDays(3) ?: today.minusYears(HC_HISTORY_YEARS)
                     val r = hc.read(from, today, zone)
                     db.deleteRange(Sources.HEALTH_CONNECT, from, today, null, zone)
@@ -85,12 +87,21 @@ class Repo(
     // ------------------------------------------------------------------ Lecture
 
     /** Valeur retenue pour un jour, selon l'ordre des sources (plusieurs applis d'une même source : moyenne). */
-    fun resolve(bySource: Map<String, Double>): Double? {
+    fun resolve(bySource: Map<String, Double>, metric: Metric? = null): Double? {
+        // Plusieurs applis d'une même source (ex. téléphone + montre dans Health Connect) :
+        // pour un cumul (pas, calories…) on garde la plus grande valeur, jamais la somme ni la moyenne.
+        fun pick(values: Collection<Double>) = if (metric?.kind == Kind.TOTAL) values.max() else values.average()
         for (group in prefs.sourceOrder) {
             val values = bySource.filterKeys { it == group || it.startsWith("$group:") }.values
-            if (values.isNotEmpty()) return values.average()
+            if (values.isNotEmpty()) return pick(values)
         }
-        return bySource.values.takeIf { it.isNotEmpty() }?.average()
+        return bySource.values.takeIf { it.isNotEmpty() }?.let(::pick)
+    }
+
+    /** Groupe de source (« hc:com.withings… » → « hc ») et son rang dans l'ordre de priorité. */
+    private fun rank(source: String): Int {
+        val i = prefs.sourceOrder.indexOfFirst { source == it || source.startsWith("$it:") }
+        return if (i < 0) Int.MAX_VALUE else i
     }
 
     /** Source retenue pour un jour (affichage « Source : … »). */
@@ -102,7 +113,7 @@ class Repo(
     }
 
     fun series(metric: Metric, from: LocalDate, to: LocalDate): Map<LocalDate, Double> =
-        db.daily(metric, from, to).mapNotNull { (d, m) -> resolve(m)?.let { d to it } }.toMap(sortedMapOf())
+        db.daily(metric, from, to).mapNotNull { (d, m) -> resolve(m, metric)?.let { d to it } }.toMap(sortedMapOf())
 
     fun value(metric: Metric, day: LocalDate): Double? = series(metric, day, day)[day]
 
@@ -115,8 +126,20 @@ class Repo(
     fun sources(metric: Metric, from: LocalDate, to: LocalDate): Set<String> =
         db.daily(metric, from, to).values.mapNotNull { resolvedSource(it) }.toSet()
 
+    /**
+     * Mesures ponctuelles, une seule source par jour : une pesée arrivée à la fois par l'API Withings
+     * et par Health Connect (appli Withings) n'apparaît qu'une fois, depuis la source prioritaire.
+     */
     fun samples(metric: Metric, from: LocalDate, to: LocalDate): List<Sample> =
         db.samples(metric, from.atStartOfDay(zone).toInstant().toEpochMilli(), to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+            .groupBy { java.time.Instant.ofEpochMilli(it.time).atZone(zone).toLocalDate() }
+            .values.flatMap { day ->
+                val best = day.minOf { rank(it.source) }
+                val kept = day.filter { rank(it.source) == best }
+                // Même groupe mais plusieurs applis Health Connect : celle qui a le plus de mesures ce jour-là
+                if (kept.map { it.source }.distinct().size <= 1 || kept.first().source == Sources.MANUAL) kept
+                else kept.groupBy { it.source }.maxBy { it.value.size }.value
+            }
 
     fun metricsWithData(): Set<Metric> = db.metricsWithData()
 
@@ -154,5 +177,6 @@ class Repo(
         private const val TAG = "Monivie"
         /** Première lecture de Health Connect : jusqu'à 5 ans (si l'historique est autorisé). */
         const val HC_HISTORY_YEARS = 5L
+        const val HC_DATA_VERSION = 2
     }
 }

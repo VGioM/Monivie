@@ -16,6 +16,7 @@ import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -77,7 +78,7 @@ class HealthConnectTest {
         listOf(WeightRecord::class, BodyFatRecord::class, HeightRecord::class, BloodPressureRecord::class, HeartRateRecord::class,
             RestingHeartRateRecord::class, HeartRateVariabilityRmssdRecord::class, OxygenSaturationRecord::class,
             BodyTemperatureRecord::class, RespiratoryRateRecord::class, SleepSessionRecord::class, StepsRecord::class,
-            DistanceRecord::class, ActiveCaloriesBurnedRecord::class, ExerciseSessionRecord::class).forEach {
+            DistanceRecord::class, ActiveCaloriesBurnedRecord::class, TotalCaloriesBurnedRecord::class, ExerciseSessionRecord::class).forEach {
             client.deleteRecords(it, TimeRangeFilter.between(start.minusDays(5).atStartOfDay(zone).toInstant(), Instant.now().plusSeconds(86400)))
         }
 
@@ -165,6 +166,18 @@ class HealthConnectTest {
         repo.syncNow()
         assertEquals(DAYS.toInt() + 1, repo.series(Metric.WEIGHT, start, today).size)
         assertEquals(w[y]!!, repo.value(Metric.WEIGHT, y)!!, 1e-9)
+        // Pas de montre qui mesure les calories totales : pas de « 1 500 kcal » estimées par Health Connect
+        assertTrue("calories totales estimées : ${repo.series(Metric.TOTAL_KCAL, start, today)}", repo.series(Metric.TOTAL_KCAL, start, today).isEmpty())
+        // Une appli qui les enregistre vraiment : on les lit, au nom de cette appli
+        val tk = at(y, 0)
+        client.insertRecords(listOf(TotalCaloriesBurnedRecord(startTime = tk.toInstant(), startZoneOffset = tk.offset,
+            endTime = at(y, 23, 59).toInstant(), endZoneOffset = tk.offset, energy = Energy.kilocalories(2150.0), metadata = meta)))
+        app.prefs.lastSync = 0
+        repo.syncNow()
+        assertEquals(2150.0, repo.value(Metric.TOTAL_KCAL, y)!!, 0.5)
+        assertEquals(1, repo.series(Metric.TOTAL_KCAL, start, today).size)
+        // Pas : l'appli d'origine est nommée quand elle est seule
+        assertTrue(repo.sources(Metric.STEPS, y, y).single().startsWith("hc:"))
         // Les écrans de Health Connect s'ouvrent
         assertTrue(app.hc.connectedApps().none { it.packageName == ctx.packageName })
     }

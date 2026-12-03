@@ -215,7 +215,6 @@ class HealthConnect(private val context: Context) {
             Agg(StepsRecord::class, StepsRecord.COUNT_TOTAL, Metric.STEPS) { (it as Long).toDouble() },
             Agg(DistanceRecord::class, DistanceRecord.DISTANCE_TOTAL, Metric.DISTANCE) { (it as androidx.health.connect.client.units.Length).inMeters },
             Agg(ActiveCaloriesBurnedRecord::class, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, Metric.ACTIVE_KCAL) { (it as androidx.health.connect.client.units.Energy).inKilocalories },
-            Agg(TotalCaloriesBurnedRecord::class, TotalCaloriesBurnedRecord.ENERGY_TOTAL, Metric.TOTAL_KCAL) { (it as androidx.health.connect.client.units.Energy).inKilocalories },
             Agg(FloorsClimbedRecord::class, FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL, Metric.FLOORS) { (it as Double) },
             Agg(ExerciseSessionRecord::class, ExerciseSessionRecord.EXERCISE_DURATION_TOTAL, Metric.EXERCISE_MIN) { (it as Duration).seconds / 60.0 },
             Agg(HeartRateRecord::class, HeartRateRecord.BPM_AVG, Metric.HR_AVG) { (it as Long).toDouble() },
@@ -247,11 +246,14 @@ class HealthConnect(private val context: Context) {
                     )
                     for (g in result) {
                         val day = g.startTime.toLocalDate()
+                        // Une seule appli ce jour-là : on la nomme (« Source : Ce téléphone », « Withings »…)
+                        val source = g.result.dataOrigins.singleOrNull()?.packageName
+                            ?.let { Sources.HEALTH_CONNECT + ":" + it } ?: Sources.HEALTH_CONNECT
                         for (a in group) {
                             val v = g.result[a.metric] ?: continue
                             val value = a.convert(v)
                             if (value > 0) {
-                                out += Db.Daily(a.target, day, Sources.HEALTH_CONNECT, value)
+                                out += Db.Daily(a.target, day, source, value)
                                 found[a.target] = (found[a.target] ?: 0) + 1
                             }
                         }
@@ -269,8 +271,8 @@ class HealthConnect(private val context: Context) {
         // appli par appli, en gardant la plus grande valeur du jour (jamais de double comptage).
         val start = from.atStartOfDay(zone).toInstant()
         val end = to.plusDays(1).atStartOfDay(zone).toInstant()
-        suspend fun <T : Record> fallback(type: KClass<T>, target: Metric, day: (T) -> Instant, value: (T) -> Double) {
-            if ((found[target] ?: 0) > 0 || permissionOf(type) !in granted) return
+        suspend fun <T : Record> fallback(type: KClass<T>, target: Metric, day: (T) -> Instant, force: Boolean = false, value: (T) -> Double) {
+            if ((!force && (found[target] ?: 0) > 0) || permissionOf(type) !in granted) return
             try {
                 val perDayOrigin = mutableMapOf<Pair<LocalDate, String>, Double>()
                 readAll(c, type, start, end).forEach { r ->
@@ -298,10 +300,10 @@ class HealthConnect(private val context: Context) {
         fallback(NutritionRecord::class, Metric.FAT, { it.startTime }) { it.totalFat?.inGrams ?: 0.0 }
         fallback(NutritionRecord::class, Metric.FIBER, { it.startTime }) { it.dietaryFiber?.inGrams ?: 0.0 }
 
-        // Calories totales : Health Connect les estime pour chaque jour, même sans aucune donnée
-        // (métabolisme de base). On ne les garde que les jours où une activité a été enregistrée.
-        val activeDays = out.filter { it.metric in setOf(Metric.STEPS, Metric.ACTIVE_KCAL, Metric.DISTANCE, Metric.EXERCISE_MIN) }.map { it.day }.toSet()
-        out.removeAll { it.metric == Metric.TOTAL_KCAL && it.day !in activeDays }
+        // Calories totales : l'agrégat de Health Connect ajoute un métabolisme de base estimé
+        // (~1 500 kcal) dès qu'il y a la moindre donnée, même sans montre. On ne lit donc que les
+        // enregistrements réels d'une appli ou d'une montre qui les mesure.
+        fallback(TotalCaloriesBurnedRecord::class, Metric.TOTAL_KCAL, { it.startTime }, force = true) { it.energy.inKilocalories }
     }
 
     private suspend fun <T : Record> readAll(c: HealthConnectClient, type: KClass<T>, start: Instant, end: Instant): List<T> {

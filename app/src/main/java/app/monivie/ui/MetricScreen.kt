@@ -252,6 +252,8 @@ fun MetricScreen(route: Route.Detail, padding: PaddingValues) {
 fun sourceLabel(app: MonivieApp, source: String): String {
     if (!source.startsWith(Sources.HEALTH_CONNECT + ":")) return Sources.label(source)
     val pkg = source.substringAfter(':')
+    // Pas comptés par le téléphone lui-même (Android 14+) : enregistrés au nom du système
+    if (pkg == "android" || pkg.startsWith("com.android.healthconnect") || pkg.startsWith("com.google.android.healthconnect")) return "Ce téléphone (Health Connect)"
     val name = runCatching {
         val pm = app.packageManager
         @Suppress("DEPRECATION")

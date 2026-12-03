@@ -45,6 +45,11 @@ class Prefs(context: Context, name: String = "monivie") {
         get() = sp.getBoolean("hc_enabled", true)
         set(v) = sp.edit { putBoolean("hc_enabled", v) }
     /** Dernier jour entièrement relu ; null = jamais (première lecture : tout l'historique). */
+    /** Version du format des données lues : si elle change, Health Connect est relu en entier. */
+    var hcDataVersion: Int
+        get() = sp.getInt("hc_data_version", 1)
+        set(v) = sp.edit { putInt("hc_data_version", v) }
+
     var hcSyncedUntil: LocalDate?
         get() = sp.getString("hc_synced", null)?.let { LocalDate.parse(it) }
         set(v) = sp.edit { putString("hc_synced", v?.toString()) }
