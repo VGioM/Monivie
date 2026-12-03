@@ -43,6 +43,8 @@
     <!-- Voir quelles applis utilisent Health Connect (écran « Health Connect ») -->
     <queries>
         <package android:name="me.proton.android.drive" />
+        <!-- Entrepôt : prévenu juste après chaque sauvegarde pour l'envoyer à l'ordinateur -->
+        <package android:name="app.entrepot" />
         <intent>
             <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
         </intent>

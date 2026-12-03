@@ -315,6 +315,9 @@ class Backup(
                 } catch (t: Throwable) { Log.w(TAG, "webdav", t); errors += "NAS : " + message(t) }
             } catch (t: Throwable) { errors += message(t) }
             if (done.isNotEmpty()) { prefs.backupLast = System.currentTimeMillis(); prefs.backupLastWhere = done.joinToString(" et ") }
+            // Entrepôt (s'il est installé) envoie tout de suite la sauvegarde du dossier vers l'ordinateur
+            if (prefs.backupFolder.isNotEmpty() && done.isNotEmpty())
+                runCatching { context.sendBroadcast(android.content.Intent("app.entrepot.SAUVEGARDE_PRETE").setPackage("app.entrepot")) }
             prefs.backupError = errors.joinToString("\n")
             _state.value = State(false, prefs.backupLast, prefs.backupLastWhere, prefs.backupError)
             errors.isEmpty()
