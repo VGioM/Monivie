@@ -23,6 +23,7 @@ enum class Page(val title: String) {
     WITHINGS("Withings"),
     DATA("Sources et données"),
     APPEARANCE("Apparence"),
+    TODAY_LAYOUT("Écran Aujourd'hui"),
     UPDATES("Mises à jour"),
     ABOUT("À propos et confidentialité"),
 }

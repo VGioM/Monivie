@@ -1,5 +1,12 @@
 package app.monivie.ui
 
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import app.monivie.data.Prefs
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.ui.text.buildAnnotatedString
@@ -129,6 +136,10 @@ fun SettingsScreen(padding: PaddingValues) {
                     nav.push(Route.Sub(Page.APPEARANCE))
                 }
                 HorizontalDivider(color = c.separator, modifier = Modifier.padding(start = 64.dp))
+                SettingRow("Écran Aujourd'hui", "Blocs affichés, ordre, mesures", Icons.Default.Dashboard, c.category(Category.HEART)) {
+                    nav.push(Route.Sub(Page.TODAY_LAYOUT))
+                }
+                HorizontalDivider(color = c.separator, modifier = Modifier.padding(start = 64.dp))
                 SettingRow("Mises à jour", "Version ${BuildConfig.VERSION_NAME}", Icons.Default.SystemUpdate, c.category(Category.ACTIVITY)) {
                     nav.push(Route.Sub(Page.UPDATES))
                 }
@@ -153,6 +164,7 @@ fun SubScreen(page: Page, padding: PaddingValues) {
                 Page.WITHINGS -> WithingsPage()
                 Page.DATA -> DataPage()
                 Page.APPEARANCE -> AppearancePage()
+                Page.TODAY_LAYOUT -> TodayLayoutPage()
                 Page.UPDATES -> UpdatesPage()
                 Page.ABOUT -> AboutPage()
             }
@@ -751,4 +763,62 @@ private fun CodeField(label: String, value: String, onValue: (String) -> Unit, h
         },
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/** Choix des blocs de l'écran Aujourd'hui : afficher ou masquer, ordre, mesures de chaque bloc. */
+@Composable
+private fun TodayLayoutPage() {
+    val app = LocalApp.current
+    val c = Palette.colors
+    val p = app.prefs
+    var order by remember { mutableStateOf(TodaySection.ordered(p.todayOrder)) }
+    var hidden by remember { mutableStateOf(p.todayHidden) }
+    var hiddenMetrics by remember { mutableStateOf(p.hiddenMetrics) }
+    var open by remember { mutableStateOf<TodaySection?>(null) }
+    fun save() { p.todayOrder = order.map { it.key }; p.todayHidden = hidden; p.hiddenMetrics = hiddenMetrics; app.repo.changed() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Choisissez les blocs de l'écran Aujourd'hui et leur ordre. Touchez un bloc pour choisir ses mesures. " +
+            "Un bloc sans donnée ne s'affiche pas, même coché.",
+            style = MaterialTheme.typography.bodyMedium, color = c.textSecondary, modifier = Modifier.padding(horizontal = 4.dp))
+        MvCard {
+            order.forEachIndexed { i, sec ->
+                val visible = sec.key !in hidden
+                val metrics = sec.category?.let { CARD_METRICS[it] }.orEmpty()
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Switch(visible, { on -> hidden = if (on) hidden - sec.key else hidden + sec.key; save() },
+                        colors = SwitchDefaults.colors(checkedTrackColor = c.accent))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)
+                        .clickable(enabled = metrics.isNotEmpty()) { open = if (open == sec) null else sec }) {
+                        Text(sec.title, style = MaterialTheme.typography.bodyLarge, color = if (visible) c.text else c.textSecondary)
+                        if (metrics.isNotEmpty()) {
+                            val shown = metrics.count { it.key !in hiddenMetrics }
+                            Text(if (open == sec) "Masquer le détail" else "$shown mesure${if (shown > 1) "s" else ""} sur ${metrics.size} · modifier",
+                                style = MaterialTheme.typography.bodySmall, color = c.accent)
+                        }
+                    }
+                    IconButton(onClick = { order = order.swap(i, i - 1); save() }, enabled = i > 0) {
+                        Icon(Icons.Default.KeyboardArrowUp, "Monter", tint = if (i > 0) c.text else c.separator)
+                    }
+                    IconButton(onClick = { order = order.swap(i, i + 1); save() }, enabled = i < order.lastIndex) {
+                        Icon(Icons.Default.KeyboardArrowDown, "Descendre", tint = if (i < order.lastIndex) c.text else c.separator)
+                    }
+                }
+                if (open == sec) Column(Modifier.padding(start = 56.dp, bottom = 8.dp)) {
+                    metrics.forEach { m ->
+                        val on = m.key !in hiddenMetrics
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
+                            .clickable { hiddenMetrics = if (on) hiddenMetrics + m.key else hiddenMetrics - m.key; save() }) {
+                            Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = c.accent))
+                            Text(m.label, style = MaterialTheme.typography.bodyMedium, color = c.text)
+                        }
+                    }
+                }
+                if (i < order.lastIndex) HorizontalDivider(color = c.separator)
+            }
+        }
+        OutlinedButton(onClick = {
+            p.resetTodayLayout(); order = TodaySection.ordered(emptyList()); hidden = emptySet(); hiddenMetrics = emptySet(); open = null; app.repo.changed()
+        }, modifier = Modifier.fillMaxWidth()) { Text("Revenir à l'affichage par défaut", color = c.text) }
+    }
 }

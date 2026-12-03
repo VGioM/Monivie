@@ -35,6 +35,18 @@ class Prefs(context: Context, name: String = "monivie") {
     fun setTheme(v: Int) { sp.edit { putInt("theme", v) }; _theme.value = v }
 
     // --- Priorité des sources ---
+    /** Écran Aujourd'hui : ordre des blocs (clés de TodaySection), blocs masqués, mesures masquées. */
+    var todayOrder: List<String>
+        get() = sp.getString("today_order", null)?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
+        set(v) = sp.edit { putString("today_order", v.joinToString(",")) }
+    var todayHidden: Set<String>
+        get() = sp.getString("today_hidden", null)?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+        set(v) = sp.edit { putString("today_hidden", v.joinToString(",")) }
+    var hiddenMetrics: Set<String>
+        get() = sp.getString("hidden_metrics", null)?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+        set(v) = sp.edit { putString("hidden_metrics", v.joinToString(",")) }
+    fun resetTodayLayout() = sp.edit { remove("today_order"); remove("today_hidden"); remove("hidden_metrics") }
+
     var sourceOrder: List<String>
         get() = sp.getString("source_order", null)?.split(",")?.filter { it in Sources.defaultOrder }
             ?.let { it + (Sources.defaultOrder - it.toSet()) } ?: Sources.defaultOrder

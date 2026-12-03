@@ -74,6 +74,26 @@ private fun Metric.showsLatest(): Boolean = category == Category.BODY || this in
     Metric.BODY_TEMP, Metric.SKIN_TEMP, Metric.GLUCOSE,
 )
 
+/** Blocs de l'écran Aujourd'hui, dans l'ordre par défaut ; l'utilisateur peut les réordonner et les masquer. */
+enum class TodaySection(val key: String, val title: String, val category: Category?) {
+    SCORES("scores", "Scores du jour", null),
+    SLEEP("sleep", "Sommeil de la nuit", Category.SLEEP),
+    ENERGY("energy", "Énergie", null),
+    HEART("heart", "Cœur et circulation", Category.HEART),
+    BODY("body", "Composition corporelle", Category.BODY),
+    ACTIVITY("activity", "Activité", Category.ACTIVITY),
+    VITALS("vitals", "Respiration et température", Category.VITALS),
+    NUTRITION("nutrition", "Nutrition et glycémie", Category.NUTRITION);
+
+    companion object {
+        /** Ordre choisi (les blocs inconnus ou nouveaux sont ajoutés à la fin, à leur place par défaut). */
+        fun ordered(keys: List<String>): List<TodaySection> {
+            val chosen = keys.mapNotNull { k -> entries.firstOrNull { it.key == k } }.distinct()
+            return chosen + entries.filter { it !in chosen }
+        }
+    }
+}
+
 data class Tile(val metric: Metric, val value: String, val note: String?, val diff: Double?, val reference: Double? = null)
 
 data class TodayModel(
@@ -83,13 +103,16 @@ data class TodayModel(
     val cards: Map<Category, List<Tile>>,
     val anyData: Boolean,
     val energy: app.monivie.data.Energy.Day,
+    /** Blocs à afficher, dans l'ordre choisi. */
+    val sections: List<TodaySection>,
 )
 
 fun MonivieApp.todayModel(day: LocalDate): TodayModel {
     val src = Scores.Source { m, f, t -> repo.series(m, f, t) }
     val have = repo.metricsWithData()
+    val hiddenMetrics = prefs.hiddenMetrics
     val cards = CARD_METRICS.mapValues { (_, metrics) ->
-        metrics.filter { it in have }.mapNotNull { m -> tile(m, day) }
+        metrics.filter { it in have && it.key !in hiddenMetrics }.mapNotNull { m -> tile(m, day) }
     }.filterValues { it.isNotEmpty() }
     return TodayModel(
         scores = Triple(Scores.recovery(src, day), Scores.sleep(src, day), Scores.strain(src, day)),
@@ -98,6 +121,7 @@ fun MonivieApp.todayModel(day: LocalDate): TodayModel {
         cards = cards,
         anyData = have.isNotEmpty(),
         energy = repo.energy(day),
+        sections = TodaySection.ordered(prefs.todayOrder).filter { it.key !in prefs.todayHidden },
     )
 }
 
@@ -168,7 +192,8 @@ fun TodayScreen(padding: PaddingValues) {
                 } else if (!m.anyData) {
                     item { Onboarding() }
                 } else {
-                    item {
+                    for (sec in m.sections) when (sec) {
+                    TodaySection.SCORES -> item(key = "scores") {
                         MvCard {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                 ScoreRing(m.scores.first.value, "Récupération", c.good, Modifier.weight(1f), hint = "Montre ou Sleep Analyzer") { explain = "Récupération" to m.scores.first }
@@ -177,7 +202,7 @@ fun TodayScreen(padding: PaddingValues) {
                             }
                         }
                     }
-                    if (m.sleepTotal != null || m.cards[Category.SLEEP] != null) item {
+                    TodaySection.SLEEP -> if (m.sleepTotal != null || m.cards[Category.SLEEP] != null) item(key = "sleep") {
                         MvCard(onClick = { nav.openMetric(Metric.SLEEP_TOTAL, Period.WEEK, day) }) {
                             CardHeader(Category.SLEEP, "Sommeil de la nuit")
                             if (m.sleepTotal != null) {
@@ -192,18 +217,22 @@ fun TodayScreen(padding: PaddingValues) {
                             m.cards[Category.SLEEP]?.let { tiles -> Tiles(tiles, day) }
                         }
                     }
-                    val e = m.energy
-                    if (e.eaten != null || e.burned != null || e.need != null || e.profileMissing) item(key = "energy") {
-                        EnergyCard(e, today = day == today, onInfo = { energyInfo = true }, onProfile = { nav.push(Route.Sub(Page.PROFILE)) })
+                    TodaySection.ENERGY -> if (m.energy.let { e -> e.eaten != null || e.burned != null || e.need != null || e.profileMissing }) item(key = "energy") {
+                        EnergyCard(m.energy, today = day == today, onInfo = { energyInfo = true }, onProfile = { nav.push(Route.Sub(Page.PROFILE)) })
                     }
-                    for (cat in listOf(Category.HEART, Category.BODY, Category.ACTIVITY, Category.VITALS, Category.NUTRITION)) {
+                    else -> {
+                        val cat = sec.category ?: continue
                         val tiles = m.cards[cat] ?: continue
-                        item(key = cat.name) {
+                        item(key = sec.key) {
                             MvCard {
                                 CardHeader(cat)
                                 Tiles(tiles, day)
                             }
                         }
+                    }
+                    }
+                    if (m.sections.isEmpty()) item {
+                        Text("Tous les blocs sont masqués : Réglages › Écran Aujourd'hui.", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
                     }
                 }
             }
