@@ -41,6 +41,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** Appli Android de Proton Drive. */
+private const val PROTON_DRIVE = "me.proton.android.drive"
+
 /** « il y a 3 h », « hier à 14:05 », « le 2 décembre ». */
 fun backupAgo(ms: Long, now: Long = System.currentTimeMillis()): String {
     val min = (now - ms) / 60_000
@@ -120,22 +123,35 @@ fun BackupPage() {
         }
     }
 
-    // ---------------------------------------------------------------- 2. Proton Drive (partage)
+    // ---------------------------------------------------------------- 2. Proton Drive
+    val protonInstalled = remember { runCatching { context.packageManager.getPackageInfo(PROTON_DRIVE, 0) }.isSuccess }
+    fun send(toProton: Boolean) {
+        scope.launch {
+            busy = "Préparation de la sauvegarde…"
+            try {
+                val f = b.buildForSharing()
+                if (toProton) {
+                    val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/octet-stream")
+                        .putExtra(android.content.Intent.EXTRA_STREAM, uriFor(context, f))
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION).setPackage(PROTON_DRIVE)
+                    context.startActivity(i)
+                } else share(context, f, "application/octet-stream")
+            } catch (t: android.content.ActivityNotFoundException) {
+                note = "Proton Drive n'accepte pas l'envoi : utilisez « Autre appli… » et choisissez-le dans la liste."
+            } catch (t: Throwable) { note = (t as? BackupException)?.message ?: "Sauvegarde impossible : ${t.message}" }
+            busy = null
+        }
+    }
     MvCard {
         Text("2. Envoyer vers Proton Drive", style = MaterialTheme.typography.titleMedium, color = c.text)
-        Text("Crée une sauvegarde et ouvre le menu de partage : choisissez Proton Drive, puis le dossier où la ranger. " +
-            "Marche aussi avec un e-mail, une clé USB, une autre appli de cloud…",
+        Text(if (protonInstalled) "Crée une sauvegarde et l'ouvre directement dans Proton Drive : choisissez le dossier, puis « Envoyer »."
+            else "L'appli Proton Drive n'est pas installée sur ce téléphone. Installez-la (et connectez-vous) pour y envoyer vos sauvegardes en un geste ; en attendant, « Autre appli… » permet l'e-mail, une clé USB, un autre cloud…",
             style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
         Spacer(Modifier.height(8.dp))
-        Button(onClick = {
-            scope.launch {
-                busy = "Préparation de la sauvegarde…"
-                try { share(context, b.buildForSharing(), "application/octet-stream") }
-                catch (t: Throwable) { note = (t as? BackupException)?.message ?: "Sauvegarde impossible : ${t.message}" }
-                busy = null
-            }
-        }, enabled = hasPw && !editPw && busy == null, modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent)) { Text("Sauvegarder et partager…") }
+        val ready = hasPw && !editPw && busy == null
+        if (protonInstalled) Button(onClick = { send(true) }, enabled = ready, modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent)) { Text("Sauvegarder dans Proton Drive") }
+        OutlinedButton(onClick = { send(false) }, enabled = ready, modifier = Modifier.fillMaxWidth()) { Text("Autre appli…", color = c.text) }
         if (!hasPw || editPw) Text("Définissez d'abord le mot de passe.", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
     }
 
