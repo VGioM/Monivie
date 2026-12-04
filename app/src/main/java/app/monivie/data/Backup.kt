@@ -335,29 +335,15 @@ class Backup(
     }
     @Volatile private var lastAttempt = 0L
 
+    /** Écrit la sauvegarde dans le dossier, rangée par année / mois / semaine, et ne garde que les [KEEP] plus récentes. */
     private fun toFolder(tree: Uri, name: String, bytes: ByteArray) {
-        val cr = context.contentResolver
-        val dirId = DocumentsContract.getTreeDocumentId(tree)
-        val dir = DocumentsContract.buildDocumentUriUsingTree(tree, dirId)
-        val existing = children(tree)
-        existing[name]?.let { DocumentsContract.deleteDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, it)) }
-        val doc = DocumentsContract.createDocument(cr, dir, "application/octet-stream", name)
-            ?: throw BackupException("Impossible de créer le fichier dans ce dossier.")
-        (cr.openOutputStream(doc, "wt") ?: throw BackupException("Impossible d'écrire dans ce dossier.")).use { it.write(bytes) }
-        val now = children(tree)
-        BackupArchive.toPrune(now.keys, KEEP).forEach { n ->
-            runCatching { DocumentsContract.deleteDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, now.getValue(n))) }
-        }
-    }
-
-    /** Fichiers du dossier : nom → identifiant. */
-    private fun children(tree: Uri): Map<String, String> {
-        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val out = mutableMapOf<String, String>()
-        context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
-            while (c.moveToNext()) out[c.getString(1)] = c.getString(0)
-        } ?: throw BackupException("Ce dossier n'est plus accessible : choisissez-le à nouveau.")
-        return out
+        val folder = CalendarFolder(context.contentResolver, tree)
+        if (!folder.accessible()) throw BackupException("Ce dossier n'est plus accessible : choisissez-le à nouveau.")
+        val accept = BackupArchive::isBackupName
+        folder.tidy(accept)
+        try { folder.write(name, "application/octet-stream", bytes, accept) }
+        catch (e: IllegalStateException) { throw BackupException("Impossible d'écrire dans ce dossier.") }
+        folder.prune(accept, KEEP)
     }
 
     data class Restored(val rows: Int, val created: Long)

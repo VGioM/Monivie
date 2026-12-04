@@ -68,4 +68,9 @@ class BackupLogicTest {
         assertEquals(Sources.defaultOrder, Sources.completeOrder(emptyList()))
         assertEquals(listOf("calcul", "manuel", "withings", "hc", "apple", "sauvegarde"), Sources.completeOrder(listOf("calcul", "manuel", "withings", "hc", "apple")))
     }
+
+    @org.junit.Test fun calendarFolders() {
+        org.junit.Assert.assertEquals(listOf("2026", "12 - Décembre", "Semaine 49 (30 nov. - 6 déc.)"), app.monivie.data.CalendarFolder.path(java.time.LocalDate.of(2026, 12, 3)))
+        org.junit.Assert.assertEquals(java.time.LocalDate.of(2026, 12, 3), app.monivie.data.CalendarFolder.dateIn("Moni-vie-2026-12-03_08h30.monivie"))
+    }
 }
