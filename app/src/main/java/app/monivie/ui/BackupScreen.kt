@@ -1,5 +1,7 @@
 package app.monivie.ui
 
+import app.monivie.data.Freshness
+import app.monivie.data.EveningReceiver
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -158,7 +160,7 @@ fun BackupPage() {
     // ---------------------------------------------------------------- 3. Automatique
     MvCard {
         Text("3. Sauvegarde automatique", style = MaterialTheme.typography.titleMedium, color = c.text)
-        Text("Une par jour, même si Moni-vie reste fermée, rangée par année, mois et semaine, et mise à jour dans les 6 heures quand tes données changent (dernière vérification vers 23 h 50). Les 7 dernières sont gardées.",
+        Text("Une par jour, même si Moni-vie reste fermée, rangée par année, mois et semaine, et mise à jour dans les 6 heures quand tes données changent. Les 7 dernières sont gardées.",
             style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
         Spacer(Modifier.height(10.dp))
         Text("Dossier", style = MaterialTheme.typography.labelLarge, color = c.text)
@@ -174,6 +176,10 @@ fun BackupPage() {
         WebDavSection(enabled = hasPw && !editPw, onNote = { note = it })
         Spacer(Modifier.height(6.dp))
         ToggleRow("Sauvegarder automatiquement", auto, "Chaque jour, vers le dossier et le NAS réglés") { auto = it; app.prefs.backupAuto = it }
+        var evening by remember { mutableStateOf(Freshness.eveningEnabled(app)) }
+        ToggleRow("Vérifier aussi vers 23 h 50", evening, "Pour que les mesures du soir soient dans la sauvegarde du jour") {
+            evening = it; Freshness.setEvening(app, it, EveningReceiver::class.java)
+        }
         Button(onClick = { scope.launch { busy = "Sauvegarde…"; b.runNow(); busy = null } },
             enabled = hasPw && !editPw && b.hasDestination && busy == null && !state.running, modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent)) { Text("Sauvegarder maintenant") }
