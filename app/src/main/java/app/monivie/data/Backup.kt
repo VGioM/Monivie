@@ -327,7 +327,9 @@ class Backup(
     /** Sauvegarde automatique : au plus une par jour, si elle est réglée. */
     suspend fun autoIfDue() {
         if (!prefs.backupAuto || !hasDestination || !hasPassword) return
-        if (System.currentTimeMillis() - prefs.backupLast < DAY_MS) return
+        // Une par jour (datée), même si rien n'a changé : pas encore faite aujourd'hui → maintenant
+        val zone = java.time.ZoneId.systemDefault()
+        if (prefs.backupLast > 0 && java.time.Instant.ofEpochMilli(prefs.backupLast).atZone(zone).toLocalDate() == java.time.LocalDate.now(zone)) return
         // Après un échec, pas plus d'un essai toutes les 6 h (NAS éteint, hors de la maison…)
         if (prefs.backupError.isNotEmpty() && System.currentTimeMillis() - lastAttempt < 6 * 3600_000L) return
         lastAttempt = System.currentTimeMillis()
@@ -340,10 +342,8 @@ class Backup(
         val folder = CalendarFolder(context.contentResolver, tree)
         if (!folder.accessible()) throw BackupException("Ce dossier n'est plus accessible : choisissez-le à nouveau.")
         val accept = BackupArchive::isBackupName
-        folder.tidy(accept)
-        try { folder.write(name, "application/octet-stream", bytes, accept) }
+        try { folder.saveDaily(name, "application/octet-stream", bytes, KEEP, accept) }
         catch (e: IllegalStateException) { throw BackupException("Impossible d'écrire dans ce dossier.") }
-        folder.prune(accept, KEEP)
     }
 
     data class Restored(val rows: Int, val created: Long)

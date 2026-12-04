@@ -96,4 +96,5 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.coroutines.android)
     implementation(libs.health.connect)
+    implementation(libs.work.runtime)
 }

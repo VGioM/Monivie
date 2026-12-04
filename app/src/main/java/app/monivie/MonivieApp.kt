@@ -45,5 +45,7 @@ class MonivieApp : Application() {
             repo.sync.collect { s -> if (wasRunning && !s.running) backup.autoIfDue(); wasRunning = s.running }
         }
         scope.launch { if (prefs.autoCheckUpdates) updater.check() }
+        // Et une vérification toutes les 6 h, même appli fermée, pour qu'aucun jour ne manque
+        app.monivie.data.BackupWorker.schedule(this)
     }
 }
