@@ -160,7 +160,12 @@ fun BackupPage() {
     // ---------------------------------------------------------------- 3. Automatique
     MvCard {
         Text("3. Sauvegarde automatique", style = MaterialTheme.typography.titleMedium, color = c.text)
-        Text("Une par jour, même si Moni-vie reste fermée, rangée par année, mois et semaine, et mise à jour dans les 6 heures quand tes données changent. Les 7 dernières sont gardées.",
+        Text("Comment ça marche :\n" +
+            "• Un fichier par jour, chiffré avec votre mot de passe, rangé dans le dossier choisi par année, mois et semaine (2026 › 12 - Décembre › Semaine 49…), et envoyé au NAS s'il est réglé.\n" +
+            "• Toutes les 6 heures, même Moni-vie fermée, l'appli récupère les nouvelles mesures (montre, balance Withings) puis regarde si quelque chose a changé. Si oui, le fichier du jour est remplacé par une version à jour ; sinon, rien n'est écrit (pas de batterie gaspillée).\n" +
+            "• Le fichier du jour est toujours créé, même sans nouvelle mesure.\n" +
+            "• Chaque fichier contient tout l'historique, et chaque mesure garde sa date : une nuit enregistrée par la montre compte pour la bonne nuit, et un jour sans sauvegarde (téléphone éteint) ne fait rien perdre.\n" +
+            "• Les 7 derniers fichiers sont gardés, les plus anciens effacés.",
             style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
         Spacer(Modifier.height(10.dp))
         Text("Dossier", style = MaterialTheme.typography.labelLarge, color = c.text)
