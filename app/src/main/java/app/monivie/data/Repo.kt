@@ -43,23 +43,24 @@ class Repo(
     @Volatile private var again = false
 
     /** Synchronise ; si une synchro tourne déjà, elle sera refaite juste après (rien n'est perdu). */
-    suspend fun syncNow(): Unit = withContext(Dispatchers.IO) {
+    suspend fun syncNow(background: Boolean = false): Unit = withContext(Dispatchers.IO) {
         if (mutex.isLocked) { again = true; return@withContext }
         mutex.withLock {
             do {
                 again = false
-                syncOnce()
+                syncOnce(background)
             } while (again)
         }
     }
 
-    private suspend fun syncOnce() {
+    /** [background] : appli fermée ; Health Connect n'est lu que si Android l'autorise (sinon : Withings seul). */
+    private suspend fun syncOnce(background: Boolean = false) {
         run {
             _sync.value = _sync.value.copy(running = true)
             val errors = mutableListOf<String>()
             val today = LocalDate.now(zone)
             // Health Connect
-            if (prefs.hcEnabled && hc.status() == HealthConnect.Status.AVAILABLE && hc.grantedPermissions().isNotEmpty()) {
+            if (prefs.hcEnabled && hc.status() == HealthConnect.Status.AVAILABLE && hc.grantedPermissions().isNotEmpty() && (!background || hc.backgroundGranted())) {
                 try {
                     // 1.0.1 : calories totales et cumuls lus autrement → relecture complète une fois
                     if (prefs.hcDataVersion < HC_DATA_VERSION) { prefs.hcSyncedUntil = null; prefs.hcDataVersion = HC_DATA_VERSION }

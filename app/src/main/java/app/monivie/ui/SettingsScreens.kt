@@ -206,6 +206,8 @@ private fun HealthConnectPage() {
     val status = remember(refresh) { app.hc.status() }
     val summary by load(refresh) { hc.permissionSummary() }
     val history by load(refresh) { hc.historyGranted() }
+    val background by load(refresh) { hc.backgroundGranted() }
+    var backgroundSync by remember { mutableStateOf(app.prefs.backgroundSync) }
     val apps by load(refresh) { hc.connectedApps() }
     var showTypes by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(app.prefs.hcEnabled) }
@@ -233,8 +235,9 @@ private fun HealthConnectPage() {
             Text("$granted sur ${s.size} types de données autorisés", style = MaterialTheme.typography.bodyMedium, color = c.textSecondary)
             if (s.isNotEmpty()) LinearProgressIndicator({ granted / s.size.toFloat() }, Modifier.fillMaxWidth().padding(vertical = 10.dp), color = c.accent, trackColor = c.field)
             StatusLine(history == true, if (history == true) "Historique complet autorisé" else "Historique : 30 derniers jours seulement")
+            if (app.hc.backgroundAvailable()) StatusLine(background == true, if (background == true) "Lecture appli fermée autorisée" else "Lecture appli fermée : à autoriser")
             Spacer(Modifier.height(10.dp))
-            if (s.isEmpty() || granted < s.size || history != true) Button(
+            if (s.isEmpty() || granted < s.size || history != true || (app.hc.backgroundAvailable() && background != true)) Button(
                 onClick = { scope.launch { request(app.hc.wantedPermissions()) } },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
@@ -247,6 +250,10 @@ private fun HealthConnectPage() {
             HorizontalDivider(color = c.separator, modifier = Modifier.padding(vertical = 8.dp))
             ToggleRow("Lire Health Connect", enabled, "Désactivé : Moni-vie garde les données déjà lues mais n'en lit plus") {
                 enabled = it; app.prefs.hcEnabled = it
+            }
+            ToggleRow("Synchroniser toutes les 6 h, appli fermée", backgroundSync,
+                "Les mesures de la montre et de Withings arrivent sans ouvrir Moni-vie (Health Connect : il faut la « lecture appli fermée » ci-dessus)") {
+                backgroundSync = it; app.prefs.backgroundSync = it
             }
         }
 

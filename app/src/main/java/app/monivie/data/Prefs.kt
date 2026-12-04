@@ -59,6 +59,10 @@ class Prefs(context: Context, name: String = "monivie") {
     var hcEnabled: Boolean
         get() = sp.getBoolean("hc_enabled", true)
         set(v) = sp.edit { putBoolean("hc_enabled", v) }
+    /** Synchro toutes les 6 h, même appli fermée (puis sauvegarde si de nouvelles mesures sont arrivées). */
+    var backgroundSync: Boolean
+        get() = sp.getBoolean("synchro_fond", true)
+        set(v) = sp.edit { putBoolean("synchro_fond", v) }
     /** Dernier jour entièrement relu ; null = jamais (première lecture : tout l'historique). */
     /** Version du format des données lues : si elle change, Health Connect est relu en entier. */
     var hcDataVersion: Int

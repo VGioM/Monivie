@@ -187,8 +187,18 @@ class HealthConnect(private val context: Context) {
         if (featureAvailable(c, HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY)) {
             out += HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
         }
+        // Lecture appli fermée (synchro toutes les 6 h)
+        if (featureAvailable(c, HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)) {
+            out += HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+        }
         return out
     }
+
+    /** Health Connect peut-il être lu appli fermée ? */
+    suspend fun backgroundGranted(): Boolean = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in grantedPermissions()
+
+    /** Ce Health Connect permet-il la lecture appli fermée ? */
+    fun backgroundAvailable(): Boolean = client?.let { featureAvailable(it, HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) } ?: false
 
     private fun featureAvailable(c: HealthConnectClient, feature: Int): Boolean =
         runCatching { c.features.getFeatureStatus(feature) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE }.getOrDefault(false)
