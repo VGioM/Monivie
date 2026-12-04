@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
  */
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        runCatching { (applicationContext as MonivieApp).backup.autoIfDue() }
+        runCatching { (applicationContext as MonivieApp).backup.autoRefresh() }
         return Result.success()
     }
 

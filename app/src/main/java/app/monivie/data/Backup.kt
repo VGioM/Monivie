@@ -324,6 +324,14 @@ class Backup(
         }
     }
 
+    /** Toutes les 6 h (tâche de fond) : la sauvegarde du jour est écrite ou rafraîchie, si elle est réglée. */
+    suspend fun autoRefresh() {
+        if (!prefs.backupAuto || !hasDestination || !hasPassword) return
+        if (prefs.backupError.isNotEmpty() && System.currentTimeMillis() - lastAttempt < 6 * 3600_000L) return
+        lastAttempt = System.currentTimeMillis()
+        runNow()
+    }
+
     /** Sauvegarde automatique : au plus une par jour, si elle est réglée. */
     suspend fun autoIfDue() {
         if (!prefs.backupAuto || !hasDestination || !hasPassword) return
