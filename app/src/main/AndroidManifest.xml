@@ -112,5 +112,8 @@
         <receiver
             android:name=".update.InstallReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".data.EveningReceiver"
+            android:exported="false" />
     </application>
 </manifest>

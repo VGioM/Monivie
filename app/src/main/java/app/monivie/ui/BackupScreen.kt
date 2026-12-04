@@ -158,7 +158,7 @@ fun BackupPage() {
     // ---------------------------------------------------------------- 3. Automatique
     MvCard {
         Text("3. Sauvegarde automatique", style = MaterialTheme.typography.titleMedium, color = c.text)
-        Text("Une fois par jour, même si Moni-vie reste fermée (vérifié toutes les 6 h), rangée par année, mois et semaine. Les 7 dernières sont gardées, les plus anciennes effacées.",
+        Text("Une par jour, même si Moni-vie reste fermée, rangée par année, mois et semaine, et mise à jour dans l'heure quand tes données changent (dernière vérification vers 23 h 50). Les 7 dernières sont gardées.",
             style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
         Spacer(Modifier.height(10.dp))
         Text("Dossier", style = MaterialTheme.typography.labelLarge, color = c.text)

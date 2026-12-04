@@ -314,7 +314,7 @@ class Backup(
                     done += "NAS"
                 } catch (t: Throwable) { Log.w(TAG, "webdav", t); errors += "NAS : " + message(t) }
             } catch (t: Throwable) { errors += message(t) }
-            if (done.isNotEmpty()) { prefs.backupLast = System.currentTimeMillis(); prefs.backupLastWhere = done.joinToString(" et ") }
+            if (done.isNotEmpty()) { prefs.backupLast = System.currentTimeMillis(); prefs.backupLastWhere = done.joinToString(" et "); Freshness.saved(context) }
             // Entrepôt (s'il est installé) envoie tout de suite la sauvegarde du dossier vers l'ordinateur
             if (prefs.backupFolder.isNotEmpty() && done.isNotEmpty())
                 runCatching { context.sendBroadcast(android.content.Intent("app.entrepot.SAUVEGARDE_PRETE").setPackage("app.entrepot")) }
@@ -324,20 +324,13 @@ class Backup(
         }
     }
 
-    /** Toutes les 6 h (tâche de fond) : la sauvegarde du jour est écrite ou rafraîchie, si elle est réglée. */
-    suspend fun autoRefresh() {
-        if (!prefs.backupAuto || !hasDestination || !hasPassword) return
-        if (prefs.backupError.isNotEmpty() && System.currentTimeMillis() - lastAttempt < 6 * 3600_000L) return
-        lastAttempt = System.currentTimeMillis()
-        runNow()
-    }
-
     /** Sauvegarde automatique : au plus une par jour, si elle est réglée. */
     suspend fun autoIfDue() {
         if (!prefs.backupAuto || !hasDestination || !hasPassword) return
-        // Une par jour (datée), même si rien n'a changé : pas encore faite aujourd'hui → maintenant
+        // Une par jour (datée), même si rien n'a changé ; réécrite si les données ont changé depuis
         val zone = java.time.ZoneId.systemDefault()
-        if (prefs.backupLast > 0 && java.time.Instant.ofEpochMilli(prefs.backupLast).atZone(zone).toLocalDate() == java.time.LocalDate.now(zone)) return
+        val doneToday = prefs.backupLast > 0 && java.time.Instant.ofEpochMilli(prefs.backupLast).atZone(zone).toLocalDate() == java.time.LocalDate.now(zone)
+        if (doneToday && !Freshness.changed(context)) return
         // Après un échec, pas plus d'un essai toutes les 6 h (NAS éteint, hors de la maison…)
         if (prefs.backupError.isNotEmpty() && System.currentTimeMillis() - lastAttempt < 6 * 3600_000L) return
         lastAttempt = System.currentTimeMillis()
